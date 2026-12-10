@@ -107,7 +107,7 @@ tested the way its platform expects. Details and the verification status of each
 
 [publisher/](publisher/) publishes a draft-conformant `/.well-known/sustainability-data` document. It is on npm as
 **[`sustainability-wellknown-publisher`](https://www.npmjs.com/package/sustainability-wellknown-publisher)**; the
-current release, **`0.8.2`**, implements draft `-10`.
+current release, **`0.8.2`**, implements draft `-10`, whose wire format `-11` and `-12` keep, so it is conformant to `-12`.
 
 - **What it does:** takes figures from pluggable adapters, normalises them to the draft's members, validates every
   document against this repository's JTD and CDDL schemas before serving it (nothing invalid is published), and
@@ -123,7 +123,7 @@ current release, **`0.8.2`**, implements draft `-10`.
 
 [consumer/](consumer/) reads `/.well-known/sustainability-data` from any origin. It is on npm as
 **[`sustainability-wellknown-consumer`](https://www.npmjs.com/package/sustainability-wellknown-consumer)**; the
-current release, **`0.8.2`**, implements draft `-10`; by default it also reads the `-08` and `-09` forms that `-10` replaced.
+current release, **`0.8.2`**, implements draft `-10`, whose wire format `-11` and `-12` keep, so it is conformant to `-12`; by default it also reads the `-08` and `-09` forms that `-10` replaced.
 
 - **What it does:** fetches, validates defensively (schema plus this package's prose checks: start before end, at-least-one-metric, the sci-score dependency, the day floor and the URI forms), verifies the embedded
   `signed` member, walks `upstream` declarations (depth three at most, no URI twice), and transforms a document to
@@ -338,10 +338,10 @@ Both set the registered media type, `Cache-Control: public, max-age=86400` and `
 
 ## Key data model fields
 
-The data model is **7 mandatory and 19 optional members (26 total)** as of draft `-10` (posted 2026-10-24; the member names are those of `-07`, except that `reporting-period` became the `period` object in `-09`). The authoritative definitions, with every requirement level, are in the draft itself; this README does not
+The data model is **7 mandatory and 19 optional members (26 total)** as of draft `-12` (posted 2026-10-28; unchanged since `-10`; the member names are those of `-07`, except that `reporting-period` became the `period` object in `-09`). The authoritative definitions, with every requirement level, are in the draft itself; this README does not
 restate them, so the two cannot drift apart:
 
-* **Member definitions** — draft `-10`, "The Declaration".
+* **Member definitions** — draft `-12`, "The Declaration".
 * **Formal schemas** — [`schemas-validators/response-schema.cddl`](schemas-validators/response-schema.cddl)
   and [`response-schema.json`](schemas-validators/response-schema.json) (JSON Type Definition).
   These are identical to the draft's own blocks and to both packages' embedded copies (the embedded TypeScript copies are equal to the JSON schema as JSON values; the CDDL and JSON files are byte-identical);

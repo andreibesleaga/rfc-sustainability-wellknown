@@ -164,6 +164,14 @@ const hasUserinfo = (u) => /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*@/.test(u);
 export const bytesLimitCause = (maxBytes) => `limit: bytes (${maxBytes})`;
 export const timeLimitCause = (timeoutMs) => `limit: seconds per fetch (${timeoutMs / 1000})`;
 
+const fetchesLimitCause = (max) => `limit: fetches per check (${max})`;
+
+/** The fetches of one check (section 10: 100 by default); every request counts, a followed redirect included. */
+export function fetchBudget(max = withLimits().fetchesPerCheck) {
+  let used = 0;
+  return { max, take: () => ++used <= max };
+}
+
 const isTimeout = (e) => e?.name === "TimeoutError" || e?.name === "AbortError";
 
 /** The declared length of a response, or null when absent or not a number. */
@@ -203,23 +211,39 @@ async function readBody(res, { maxBytes, timeoutMs }) {
   }
 }
 
-/**
- * GET a document under section 10: https only, bounded time, size and redirects, no userinfo, no address
- * the consumer library refuses. Returns { ok: true, text, contentType, url } or { ok: false, cause, refused }.
- * `refused` is true for HTTP 401 and 403 (the read was refused, not absent).
- */
-export async function fetchDocument(uri, { maxBytes, timeoutMs, fetchImpl, lookup, accept } = {}) {
-  if (hasUserinfo(uri)) return { ok: false, cause: "userinfo in URI" };
+/** The URL of a fetch, or the cause that bars it before any request (no userinfo, a URI, https only). */
+function checkedUrl(uri) {
+  if (hasUserinfo(uri)) return { cause: "userinfo in URI" };
   let url;
-  try { url = new URL(uri); } catch { return { ok: false, cause: "not a URI" }; }
-  if (url.protocol !== "https:") return { ok: false, cause: "plain http refused" };
-  let hops = 0;
+  try { url = new URL(uri); } catch { return { cause: "not a URI" }; }
+  return url.protocol === "https:" ? { url } : { cause: "plain http refused" };
+}
+
+/** What a refused hop or request says: the budget when it ran out, else the library's reason and detail. */
+const refusalCause = (result, overBudget, budget) => (overBudget ? fetchesLimitCause(budget.max)
+  : `${result.refusal.reason}${result.refusal.detail ? `: ${result.refusal.detail}` : ""}`);
+
+/**
+ * GET a document under section 10: https only, bounded time, size, redirects and number of fetches, no userinfo,
+ * no address the consumer library refuses. `limits` override the defaults of section 10 (size and time of one
+ * fetch); `budget` (fetchBudget) counts the fetches of the check. Returns { ok: true, text, contentType, url } or
+ * { ok: false, cause, refused }. `refused` is true for HTTP 401 and 403 (the read was refused, not absent).
+ */
+export async function fetchDocument(uri, { limits: override, budget, fetchImpl, lookup, accept, ...bounds } = {}) {
+  const limits = withLimits(override);
+  const maxBytes = bounds.maxBytes ?? limits.declarationBytes, timeoutMs = bounds.timeoutMs ?? limits.secondsPerFetch * 1000;
+  const { url, cause } = checkedUrl(uri);
+  if (cause) return { ok: false, cause };
+  if (budget && !budget.take()) return { ok: false, cause: fetchesLimitCause(budget.max) };
+  let hops = 0, overBudget = false;
   const refuseHop = (target) => {
     if (hasUserinfo(target.href)) return "userinfo in URI";
-    return ++hops > MAX_REDIRECTS ? "more than 3 redirects" : undefined;
+    if (++hops > MAX_REDIRECTS) return "more than 3 redirects";
+    overBudget = Boolean(budget) && !budget.take();
+    return overBudget ? fetchesLimitCause(budget.max) : undefined;
   };
   const result = await secureGet(url, { timeoutMs, fetchImpl, lookup, headers: accept ? { accept } : undefined, refuseHop });
-  if (!result.ok) return { ok: false, cause: `${result.refusal.reason}${result.refusal.detail ? `: ${result.refusal.detail}` : ""}` };
+  if (!result.ok) return { ok: false, cause: refusalCause(result, overBudget, budget) };
   const { res } = result;
   if (!res.ok) return { ok: false, cause: `HTTP ${res.status}`, refused: res.status === 401 || res.status === 403 };
   const body = await readBody(res, { maxBytes, timeoutMs });
@@ -237,7 +261,7 @@ export async function fetchDeclaration(origin, options = {}) {
   if (!base.startsWith("https://")) return { rows: [row("S1", NE, "plain http refused", origin)] };
   let url;
   try { url = resolveWellKnownUrl(base).href; } catch { return { rows: [row("S1", NE, "not an origin or URL", origin)] }; }
-  const got = await fetchDocument(url, { maxBytes: 1048576, timeoutMs: 30000, accept: "application/sustainability-data+json, application/json;q=0.9", ...options });
+  const got = await fetchDocument(url, { accept: "application/sustainability-data+json, application/json;q=0.9", ...options });
   if (!got.ok) return { rows: [row("S1", NE, got.cause, url)], url };
   const kind = classifyMediaType(got.contentType);
   const rows = [kind === "sustainability-data+json" ? row("S1", PASS, `${got.url} (${got.contentType})`, url)

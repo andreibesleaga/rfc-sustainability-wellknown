@@ -387,7 +387,7 @@ describe("publishing: events -> declaration", () => {
       for (const f of cases) {
         const d = await build(f);
         expect(fails((await shallowCheck(d, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] })).rows)).toEqual([]);
-        expect(fails(deepCheck(d, f).rows)).toEqual([]);
+        expect(fails((await deepCheck(d, f)).rows)).toEqual([]);
       }
       // Credits are published exactly in tonnes, however many places that takes.
       const d = await build(cases[2]);
@@ -401,7 +401,7 @@ describe("publishing: events -> declaration", () => {
       });
       const d = await build(f);
       expect(canonical(withoutSigned(d))).toBe(canonical(EXPECTED));
-      expect(fails(deepCheck(d, f).rows)).toEqual([]);
+      expect(fails((await deepCheck(d, f)).rows)).toEqual([]);
     });
 
     it("two Registry keys valid at a commit: the one that verifies is accepted", async () => {
@@ -426,7 +426,7 @@ describe("publishing: events -> declaration", () => {
       f.registry[0].keys.push({ "public-jwk": { kty: "OKP", crv: "Ed25519", x }, "valid-from-commit": "2020-01-01T00:00:00Z", "valid-to-commit": "2020-02-01T00:00:00Z" });
       f.retirements[0] = signObject(f.retirements[0], second.privateKey);
       const d = await build(f);
-      expect(fails(deepCheck(d, f).rows)).toEqual([]);
+      expect(fails((await deepCheck(d, f)).rows)).toEqual([]);
       // The same allocation signed by a key the Registry does not hold is refused.
       const g = clone(SFC_LEDGER_FIXTURE);
       g.retirements[0] = signObject(g.retirements[0], second.privateKey);
@@ -441,13 +441,13 @@ describe("publishing: events -> declaration", () => {
       try {
         const d = await build(f);
         expect(evidenceOf(d)["profile-version"]).toBe("1.2.1");
-        expect(fails(deepCheck(d, f).rows)).toEqual([]);
+        expect(fails((await deepCheck(d, f)).rows)).toEqual([]);
         expect(fails((await shallowCheck(d, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] })).rows)).toEqual([]);
         // The 1.2 document is still read by the 1.2 descriptor.
         const old = await build(SFC_LEDGER_FIXTURE);
-        expect(fails(deepCheck(old, SFC_LEDGER_FIXTURE).rows)).toEqual([]);
+        expect(fails((await deepCheck(old, SFC_LEDGER_FIXTURE)).rows)).toEqual([]);
         // A 1.2.1 declaration checked against the 1.2 excerpt is a different publication.
-        expect(fails(deepCheck(d, SFC_LEDGER_FIXTURE).rows)).toEqual(["D1 ledger-access"]);
+        expect(fails((await deepCheck(d, SFC_LEDGER_FIXTURE)).rows)).toEqual(["D1 ledger-access"]);
       } finally {
         descriptors.pop();
       }
@@ -607,7 +607,7 @@ describe("network mode (one year, every active operator)", () => {
     expect(fails(s.rows)).toEqual([]);
     expect(statusOf(s.rows, "S4a C-SFC-2-disclosure")).toBe("PASS");
     expect(statusOf(s.rows, "S4b C-SFC-5")).toBe("PASS");
-    const deep = deepCheck(d, networkExcerpt(OPS, () => steady));
+    const deep = (await deepCheck(d, networkExcerpt(OPS, () => steady)));
     expect(fails(deep.rows)).toEqual([]);
   });
 
@@ -619,7 +619,7 @@ describe("network mode (one year, every active operator)", () => {
     expect(evidenceOf(d)["network-offset-coverage"]).toBe(true);
     expect(d.extensions![CN]["net-zero-status"]).toBe("partial");
     expect(fails((await shallowCheck(d, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] })).rows)).toEqual([]);
-    expect(fails(deepCheck(d, x).rows)).toEqual([]);
+    expect(fails((await deepCheck(d, x)).rows)).toEqual([]);
   });
 
   it("a silent energy month of one operator: energy-consumption AND the intensity omitted (the ratio would mix month sets)", async () => {
@@ -631,7 +631,7 @@ describe("network mode (one year, every active operator)", () => {
     expect(d["scope-2"]).toBe(912); // every carbon month is attested, so the carbon figures stand
     expect(d["carbon-footprint"]).toBe(1152);
     expect((evidenceOf(d).operators as Record<string, unknown>[])[0]["energy-events"]).toBe(11);
-    expect(fails(deepCheck(d, x).rows)).toEqual([]);
+    expect(fails((await deepCheck(d, x)).rows)).toEqual([]);
     expect(statusOf((await shallowCheck(d, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] })).rows, "S5b coherence-energy")).toBe("SKIPPED");
   });
 
@@ -644,7 +644,7 @@ describe("network mode (one year, every active operator)", () => {
     await expect(build(networkExcerpt(OPS, () => steady), { mode: "network" })).rejects.toThrow("[E-DISCLOSURE]");
   });
 
-  it("bridge() exposes the exact totals a reader recomputes", () => {
+  it("bridge() exposes the exact totals a reader recomputes", async () => {
     const b = bridge(verifyLedger(readExcerpt(networkExcerpt(OPS, () => steady))), { mode: "network", provider: "p", methodologyUri: METHODOLOGY, ledgerAccessUri: ACCESS, disclosureUri: DISCLOSURE });
     expect(b.entries.map((e) => e.operator)).toEqual(OPS);
     expect(b.months).toHaveLength(12);
@@ -738,7 +738,7 @@ describe("the shallow check", () => {
     expect(statusOf(r.rows, "S5c coherence-scope-2")).toBe("PASS");
     expect(statusOf(r.rows, "S5c coherence-scope-3")).toBe("PASS");
     expect(statusOf(r.rows, "S0 internal")).toBeUndefined();
-    expect(statusOf(deepCheck(tonnes, SFC_LEDGER_FIXTURE).rows, "D6b declaration")).toBe("PASS");
+    expect(statusOf((await deepCheck(tonnes, SFC_LEDGER_FIXTURE)).rows, "D6b declaration")).toBe("PASS");
     const unknown = await resigned(doc, (x) => { x["carbon-unit"] = "mtCO2e"; });
     const u = await shallowCheck(unknown, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] });
     // The draft check refuses the unit first; the bridge's own S5c row is a second guard and never throws.
@@ -754,8 +754,8 @@ describe("the deep check", () => {
     doc = await build(SFC_LEDGER_FIXTURE);
   });
 
-  it("passes against the recorded excerpt; the anchor row is skipped; nothing is called verified but signatures", () => {
-    const r = deepCheck(doc, SFC_LEDGER_FIXTURE);
+  it("passes against the recorded excerpt; the anchor row is skipped; nothing is called verified but signatures", async () => {
+    const r = (await deepCheck(doc, SFC_LEDGER_FIXTURE));
     expect(r.ok).toBe(true);
     expect(fails(r.rows)).toEqual([]);
     expect(statusOf(r.rows, "D8 anchor")).toBe("SKIPPED");
@@ -780,26 +780,26 @@ describe("the deep check", () => {
       const want = Array.isArray(rowIds) ? rowIds : [rowIds];
       const d = await resigned(doc, change);
       expect(fails((await shallowCheck(d, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] })).rows).filter((id) => id.startsWith("S3")), want.join()).toEqual([]);
-      expect(fails(deepCheck(d, SFC_LEDGER_FIXTURE).rows), want.join()).toEqual(want);
+      expect(fails((await deepCheck(d, SFC_LEDGER_FIXTURE)).rows), want.join()).toEqual(want);
     }
   });
 
-  it("fails on an excerpt that does not support the declaration, and stops there", () => {
+  it("fails on an excerpt that does not support the declaration, and stops there", async () => {
     const keyed = clone(SFC_LEDGER_FIXTURE);
     keyed.registry[0].keys[0]["public-jwk"].x = "Iwh2utWtXerk9chIz_ZJpg6JjGzW6mY9FIMdtgc2wKE";
-    const r = deepCheck(doc, keyed);
+    const r = (await deepCheck(doc, keyed));
     expect(fails(r.rows)).toEqual(["D3 signatures"]);
     expect(statusOf(r.rows, "D6 sums")).toBe("SKIPPED");
 
     const over = withAllocation(clone(SFC_LEDGER_FIXTURE), (a) => { a.parts.push({ period: "2026-05", kg: 250 }); });
-    expect(fails(deepCheck(doc, over).rows)).toEqual(["D9 retirements"]);
+    expect(fails((await deepCheck(doc, over)).rows)).toEqual(["D9 retirements"]);
 
     const sha512 = { ...clone(SFC_LEDGER_FIXTURE), "hash-algorithm": "sha-512" };
-    expect(fails(deepCheck(doc, sha512).rows)).toEqual(["D1 ledger-access"]);
+    expect(fails((await deepCheck(doc, sha512)).rows)).toEqual(["D1 ledger-access"]);
 
     const noProfile = clone(SFC_LEDGER_FIXTURE);
     delete noProfile.registry[0].nodeProfile;
-    expect(fails(deepCheck(doc, noProfile).rows)).toEqual(["D7 C-SFC-3"]);
+    expect(fails((await deepCheck(doc, noProfile)).rows)).toEqual(["D7 C-SFC-3"]);
   });
 
   it("D7 is REFUSED, not failed, when the declaration makes no hardware claim", async () => {
@@ -807,7 +807,7 @@ describe("the deep check", () => {
     delete np.registry[0].nodeProfile;
     const d = await build(np);
     expect(d.extensions![P.extensions.hardwareLifecycle]).toBeUndefined();
-    const r = deepCheck(d, np);
+    const r = (await deepCheck(d, np));
     expect(fails(r.rows)).toEqual([]);
     expect(statusOf(r.rows, "D7 C-SFC-3")).toBe("REFUSED");
     expect(fails((await shallowCheck(d, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] })).rows)).toEqual([]);
@@ -816,8 +816,8 @@ describe("the deep check", () => {
   it("takes the Scope 2 default a v1.1 excerpt needs, and reports its absence under the sums row", async () => {
     const v11 = withEvent(APRIL_CARBON, (e) => { delete e.payload.scope2Method; });
     const d = await build(v11, { scope2MethodDefault: "location-based" });
-    expect(fails(deepCheck(d, v11, { scope2MethodDefault: "location-based" }).rows)).toEqual([]);
-    const r = deepCheck(d, v11);
+    expect(fails((await deepCheck(d, v11, { scope2MethodDefault: "location-based" })).rows)).toEqual([]);
+    const r = (await deepCheck(d, v11));
     expect(fails(r.rows)).toEqual(["D6 sums"]);
     expect(r.rows.find((x) => x.id === "D6 sums")!.detail).toContain("[E-METHOD]");
   });
@@ -840,7 +840,7 @@ describe("the deep check", () => {
   it("puts an event-rule refusal on the events row and keeps one row per id", async () => {
     const d = await build(SFC_LEDGER_FIXTURE);
     const early = withEvent(APRIL_ENERGY, (e) => { e.ts = "2026-04-30T23:59:59Z"; });
-    const r = deepCheck(d, early);
+    const r = (await deepCheck(d, early));
     expect(fails(r.rows)).toEqual(["D3 signatures"]);
     expect(r.rows.find((x) => x.id === "D3 signatures")!.detail).toContain("[E-TS]");
     expect(statusOf(r.rows, "D1 ledger-access")).toBe("PASS");
@@ -859,7 +859,7 @@ describe("the deep check", () => {
     });
     expect(validateDocument(doubled).valid).toBe(true);
     expect(fails((await shallowCheck(doubled, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] })).rows)).toEqual(["S5a ledger-evidence-shape"]);
-    expect(fails(deepCheck(doubled, x).rows)).toEqual(["S5a ledger-evidence-shape"]);
+    expect(fails((await deepCheck(doubled, x)).rows)).toEqual(["S5a ledger-evidence-shape"]);
   });
 
   it("compares every top-level figure with the recomputation (D6b), which the shallow check cannot", async () => {
@@ -873,47 +873,47 @@ describe("the deep check", () => {
     for (const change of changes) {
       const t = await resigned(d, change);
       expect(fails((await shallowCheck(t, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] })).rows), change.toString()).toEqual([]);
-      expect(fails(deepCheck(t, SFC_LEDGER_FIXTURE).rows), change.toString()).toEqual(["D6b declaration"]);
+      expect(fails((await deepCheck(t, SFC_LEDGER_FIXTURE)).rows), change.toString()).toEqual(["D6b declaration"]);
     }
-    expect(statusOf(deepCheck(d, SFC_LEDGER_FIXTURE).rows, "D6b declaration")).toBe("PASS");
+    expect(statusOf((await deepCheck(d, SFC_LEDGER_FIXTURE)).rows, "D6b declaration")).toBe("PASS");
   });
 
   it("D1 compares the network membership and the update time with the excerpt; D7 checks the claimed values", async () => {
     const d = await build(SFC_LEDGER_FIXTURE);
     const elsewhere = await resigned(d, (m) => { (m.extensions as Record<string, Record<string, unknown>>)[P.extensions.networkTopology]["member-of-network"] = "evil.example"; });
-    expect(fails(deepCheck(elsewhere, SFC_LEDGER_FIXTURE).rows)).toEqual(["D1 ledger-access"]);
+    expect(fails((await deepCheck(elsewhere, SFC_LEDGER_FIXTURE)).rows)).toEqual(["D1 ledger-access"]);
     const later = await resigned(d, (m) => { m.updated = "2030-01-01T00:00:00Z"; });
-    expect(fails(deepCheck(later, SFC_LEDGER_FIXTURE).rows)).toEqual(["D1 ledger-access"]);
+    expect(fails((await deepCheck(later, SFC_LEDGER_FIXTURE)).rows)).toEqual(["D1 ledger-access"]);
     const asic = await resigned(d, (m) => {
       (m.extensions as Record<string, Record<string, unknown>>)[P.extensions.hardwareLifecycle] = { "general-purpose-hardware": false, "single-use-asic-required": true };
     });
-    expect(fails(deepCheck(asic, SFC_LEDGER_FIXTURE).rows)).toEqual(["D7 C-SFC-3"]);
+    expect(fails((await deepCheck(asic, SFC_LEDGER_FIXTURE)).rows)).toEqual(["D7 C-SFC-3"]);
   });
 
   it("bounds the keys per operator and the allocations an excerpt may carry", async () => {
     const d = await build(SFC_LEDGER_FIXTURE);
     const keys = clone(SFC_LEDGER_FIXTURE);
     keys.registry[0].keys = Array.from({ length: P.bounds.maxKeysPerOperator + 1 }, () => clone(keys.registry[0].keys[0]));
-    expect(fails(deepCheck(d, keys).rows)).toEqual(["D1 ledger-access"]);
+    expect(fails((await deepCheck(d, keys)).rows)).toEqual(["D1 ledger-access"]);
     const allocations = clone(SFC_LEDGER_FIXTURE);
     allocations.retirements = Array.from({ length: P.bounds.maxAllocations + 1 }, () => clone(allocations.retirements[0]));
-    expect(fails(deepCheck(d, allocations).rows)).toEqual(["D1 ledger-access"]);
+    expect(fails((await deepCheck(d, allocations)).rows)).toEqual(["D1 ledger-access"]);
   });
 
-  it("never throws and is bounded on a hostile excerpt", () => {
+  it("never throws and is bounded on a hostile excerpt", async () => {
     // Two entries pointing at each other through their stored hashes: the hashes do not recompute,
     // so the walk never starts; every row after is skipped.
     const cyc = clone(SFC_LEDGER_FIXTURE);
     cyc.ledger[0].event.prev = cyc.ledger[1].hash;
-    expect(fails(deepCheck(doc, cyc).rows)).toEqual(["D3 signatures"]);
+    expect(fails((await deepCheck(doc, cyc)).rows)).toEqual(["D3 signatures"]);
     // Far too many entries for a check to read.
     const huge = clone(SFC_LEDGER_FIXTURE);
     huge.ledger = Array.from({ length: P.bounds.maxLedgerEntries + 1 }, () => clone(huge.ledger[0]));
-    expect(fails(deepCheck(doc, huge).rows)).toEqual(["D1 ledger-access"]);
+    expect(fails((await deepCheck(doc, huge)).rows)).toEqual(["D1 ledger-access"]);
     // Not an excerpt at all; a declaration without the extension; not a declaration.
-    expect(fails(deepCheck(doc, 42).rows)).toEqual(["D1 ledger-access"]);
-    expect(deepCheck(withoutSigned({ ...doc, extensions: {} }), SFC_LEDGER_FIXTURE).rows).toEqual([{ id: "S5a ledger-evidence-shape", status: "FAIL", detail: "the declaration carries no ledger-evidence extension this check reads" }]);
-    expect(deepCheck(null, SFC_LEDGER_FIXTURE).rows).toHaveLength(1);
+    expect(fails((await deepCheck(doc, 42)).rows)).toEqual(["D1 ledger-access"]);
+    expect((await deepCheck(withoutSigned({ ...doc, extensions: {} }), SFC_LEDGER_FIXTURE)).rows).toEqual([{ id: "S5a ledger-evidence-shape", status: "FAIL", detail: "the declaration carries no ledger-evidence extension this check reads" }]);
+    expect((await deepCheck(null, SFC_LEDGER_FIXTURE)).rows).toHaveLength(1);
   });
 });
 

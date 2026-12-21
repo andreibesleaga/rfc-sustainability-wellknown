@@ -86,10 +86,11 @@ function headerFinding(header) {
  */
 function keyStep(alg, level, claims, pins, decoded) {
   if (level === "operator" && claims && alg !== "Ed25519") return { failure: "operator declaration must use Ed25519" };
-  if (alg !== "Ed25519" && alg !== "ES256") return { info: "algorithm not supported" };
   const pinned = ((level === "operator" ? pins.operatorKeys : pins.publisherKeys) ?? []).map(toJwk);
+  // 9.3 S3: with a key pinned for the level, an `alg` that no pinned key can serve is rejected
+  if (alg !== "Ed25519" && alg !== "ES256") return pinned.length ? { rejected: true } : { info: "algorithm not supported" };
   const candidates = pinned.filter((k) => (alg === "Ed25519" ? k.kty === "OKP" : k.kty === "EC"));
-  if (!candidates.length) return { info: NOT_PINNED };
+  if (!candidates.length) return pinned.length ? { rejected: true } : { info: NOT_PINNED };
   const input = Buffer.from(`${decoded.parts[0]}.${decoded.parts[1]}`, "ascii");
   return candidates.some((k) => verifyPinned(alg, k, input, decoded.signature)) ? { verified: true } : { rejected: true };
 }

@@ -3,7 +3,7 @@ export const DEFAULT_LIMITS = {
   declarationBytes: 1048576, readBytes: 67108864, nesting: 32, operators: 1000, registryEntries: 1000,
   eventsPerChain: 10000, retirements: 100, literalChars: 32, stringBytes: 4096, eventBytes: 65536,
   arrayItems: 100, checkpointChains: 2000, voids: 10000, parameterArray: 1000, declarationObjects: 16,
-  maxReadAgeSeconds: 86400, skewSeconds: 300, secondsPerCheck: 600,
+  maxReadAgeSeconds: 86400, skewSeconds: 300, secondsPerCheck: 600, secondsPerFetch: 30, fetchesPerCheck: 100,
 };
 
 /** The reader stops at this nesting depth; 33 to 64 still reaches the limit scan of section 10, deeper is a limit at once. */

@@ -12,8 +12,7 @@ import { eventShapeTokens, monthOfEvent, spanOfEvent, sigInfo } from "./ledger.m
 import { figures1xOk } from "./profile1x.mjs";
 import { methodologyPinned, registryForms, formRules, takeoverOf, referenceCanonical } from "./parameters.mjs";
 
-export const decOf = (x) => fromNumber(x);
-const num = (payload, key) => (payload[key] === undefined ? ZERO : decOf(payload[key]));
+const num = (payload, key) => (payload[key] === undefined ? ZERO : fromNumber(payload[key]));
 export const eKey = (subject, type, month) => `${subject}|${type}|${month}`;
 export const chainKey = (subject, type) => `${subject}|${type}`;
 
@@ -63,7 +62,7 @@ const ENERGY_FIGURES = ["kWhConsumed"];
 const CARBON_FIGURES = ["scope1KgCO2e", "scope2KgCO2e", "scope2LocationKgCO2e", "scope3KgCO2e", "offsetsKgCO2e"];
 
 function retirementFiguresOk(retirements) {
-  return retirements.every((r) => figureOk(r.kg) && tonnesOk(r.tonnesRetired) && cmp(decOf(r.kg), mulInt(dec(r.tonnesRetired), 1000)) <= 0);
+  return retirements.every((r) => figureOk(r.kg) && tonnesOk(r.tonnesRetired) && cmp(fromNumber(r.kg), mulInt(dec(r.tonnesRetired), 1000)) <= 0);
 }
 function figuresOk(e) {
   const p = e.payload;
@@ -76,7 +75,7 @@ function offsetsMatch(e) {
   const p = e.payload;
   if (e.type !== "CarbonAttested" || !Array.isArray(p.retirements) || typeof p.offsetsKgCO2e !== "number") return true;
   const kg = p.retirements.filter(isObject).filter((r) => typeof r.kg === "number");
-  return eq(kg.reduce((a, r) => add(a, decOf(r.kg)), ZERO), decOf(p.offsetsKgCO2e));
+  return eq(kg.reduce((a, r) => add(a, fromNumber(r.kg)), ZERO), fromNumber(p.offsetsKgCO2e));
 }
 const brokenL8 = (ev, shape) => shape.length > 0 || (ev.kind === "2x" ? !figuresOk(ev.event) || !offsetsMatch(ev.event) : !figures1xOk(ev.event));
 
@@ -126,7 +125,7 @@ function brokenL6(ev, st, month) {
 export const instantKey = (t) => { const p = parseInstant(t); return p ? `${p.sec}.${p.frac}` : `bad:${t}`; };
 
 /** What the single-use index needs to read a citation of this read. */
-const indexReader = (ctx) => ({ decOf, instantKey, ranged: (registry) => formRules(ctx, registry).includes("range-first-last") });
+const indexReader = (ctx) => ({ decOf: fromNumber, instantKey, ranged: (registry) => formRules(ctx, registry).includes("range-first-last") });
 
 /** The L9 index entry of an event that becomes effective (called where `st.E` gains it). */
 export function fileCitations(ctx, st, owner, ev) {

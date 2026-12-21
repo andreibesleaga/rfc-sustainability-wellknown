@@ -6,13 +6,13 @@ import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { runChecks } from "./check.mjs";
 import { exitCodeOf, formatJson, formatText } from "./report.mjs";
-import { fetchDeclaration, fetchDocument, parametersFromText, parseText, readFileBytes, readFileText, readJwkFile, readRegistrarKeyFile, sha256OfBytes } from "./input.mjs";
+import { fetchBudget, fetchDeclaration, fetchDocument, parametersFromText, parseText, readFileBytes, readFileText, readJwkFile, readRegistrarKeyFile, sha256OfBytes } from "./input.mjs";
 import { isInstant } from "./time.mjs";
 import { withLimits } from "./limits.mjs";
 import { extOf, objectsOf, levelOf } from "./declaration.mjs";
 import { debugEnabled } from "./debug.mjs";
 
-export const USAGE = `usage: sfc-check <declaration file | origin> [options]
+const USAGE = `usage: sfc-check <declaration file | origin> [options]
 
   --excerpt <file>           ledger read (excerpt format 2) for the deep check
   --fetch-ledger             fetch the read from the declaration's ledger-access-uri (https only)
@@ -31,7 +31,7 @@ export const USAGE = `usage: sfc-check <declaration file | origin> [options]
   --json                     print the report as JSON, with the overall verdict
   --help                     print this text
 
-exit status: 0 when no row FAILs, 1 when a check FAILs, 2 when a stage stopped (an ERROR row) and nothing FAILs,
+exit status: 0 when no row FAILs, 1 when a check FAILs, 2 when a stage stopped (an ERROR or LIMIT row) and nothing FAILs,
              or on a usage error or an unexpected error; set SFC_DEBUG=1 to print the cause of a stopped stage`;
 
 const OPTIONS = {
@@ -125,7 +125,7 @@ async function fetchLedgerRead(declarationText, fetchOptions) {
   const objs = parsed.value ? objectsOf(parsed.value) : [];
   const uri = objs.map((o) => extOf(o, "ledger-evidence-2")?.["ledger-access-uri"]).find((u) => typeof u === "string");
   if (!uri) return { excerptFetchError: "no ledger-access-uri in the declaration" };
-  const got = await fetchDocument(uri, { maxBytes: withLimits().readBytes, timeoutMs: 30000, ...fetchOptions });
+  const got = await fetchDocument(uri, { maxBytes: withLimits(fetchOptions.limits).readBytes, ...fetchOptions });
   return got.ok ? { excerptText: got.text } : { excerptFetchError: `${got.refused ? "refused: " : ""}${got.cause}` };
 }
 
@@ -164,7 +164,7 @@ export async function main(argv, io, { clock = () => new Date(), fetchOptions = 
   try {
     const args = parse(argv);
     if (args.help) { io.out(`${USAGE}\n`); return 0; }
-    const report = await runChecks(await assemble(args, clock, fetchOptions));
+    const report = await runChecks(await assemble(args, clock, { budget: fetchBudget(), ...fetchOptions }));
     io.out(args.values.json ? formatJson(report) : formatText(report));
     return exitCodeOf(report.rows);
   } catch (e) {

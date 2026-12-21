@@ -56,6 +56,23 @@ export function v14() {
   // a complete network object: every 7.4 member present, so S6 a and C-SFC-5 report only what the scenario adds
   const complete = (target, extra = {}, ext = {}) => withExt(withExt(stub(target, { entries: [ENTRY("a")], top: { ...common, "energy-consumption": 0, ...extra } }), { "carbon-neutrality": { "offsets-retired-tCO2e": 0 } }), ext);
   const plain = (target, ext) => withExt(stub(target, { entries: [], evidence: false, top: { ...common, "energy-consumption": 0 } }), ext);
+  /** An operator declaration (8.5 period rule); it carries both topology levels, which S6 a reports and C-SFC-5 ignores. */
+  const operator = (target, period) => withExt(complete(target, { period, "target-type": "origin" }), { "network-topology": { "member-of-network": "ledger.example" } });
+  /** A network object and its location object, whose Scope 2 has seven decimals. */
+  function pairedOverLimit() {
+    const primary = complete("paired-over-limit.example");
+    const { extensions, ...location } = { ...primary, "carbon-accounting": "location-based", "scope-2": 0.1234567 };
+    return [sign(primary), sign(location)];
+  }
+  /** Two network objects of one target each, with a location object: positive entries' kWh that round to 0 MWh, and zero kWh. */
+  function zeroEnergyPairs() {
+    const make = (target, kwh) => stub(target, { entries: [ENTRY("a", { kwh })], top: { "energy-consumption": 0, "energy-unit": "MWh", "scope-2": 0, "scope-3": 0, "carbon-footprint": 0, "carbon-intensity-gCO2e-per-kWh": 5 } });
+    return ["positive-kwh", "zero-kwh"].flatMap((name, i) => {
+      const primary = make(`${name}.example`, i === 0 ? 0.0000001 : 0);
+      const { extensions, ...location } = { ...primary, "carbon-accounting": "location-based" };
+      return [sign(primary), sign(location)];
+    });
+  }
   return { id: "v14-tolerance", scenarios: [
     { name: "figure-limits", fn: "figure", texts: figureTexts },
     { name: "round-half-even", fn: "round", cases: rounding },
@@ -86,6 +103,39 @@ export function v14() {
     { name: "published-figure-over-the-limit", T: T0, pins: pubPins, select: ["C-SFC-5"], declarations: [
       sign(complete("over-limit.example", { "energy-consumption": 123456789012345.123456, "scope-3": 1000000000.000001, "carbon-footprint": 1000000000 })),
     ] },
+    // 3.3 rule 3: the digit limit holds for offsets-retired-tCO2e, for every member of an operators entry and for a paired object
+    { name: "digit-limit-on-every-published-figure", T: T0, pins: pubPins, select: ["C-SFC-5"], declarations: [
+      sign(withExt(complete("offsets-over-limit.example"), { "carbon-neutrality": { "offsets-retired-tCO2e": 1234567890123456 } })),
+      sign(withExt(stub("entry-over-limit.example", { entries: [ENTRY("a", { kwh: 1234567.1234567 })], top: { ...common, "energy-consumption": 0 } }), { "carbon-neutrality": { "offsets-retired-tCO2e": 0 } })),
+      ...pairedOverLimit(),
+    ] },
+    // 7.2 rule 6, 9.2 C-SFC-5: with ledger-evidence-2 the period is one calendar year (network), or one month or one calendar year (operator)
+    { name: "period-length-with-ledger-evidence", T: T0, pins: pubPins, select: ["C-SFC-5"], declarations: [
+      sign(complete("year.example")),
+      sign(complete("six-months.example", { period: { start: "2025-01-01T00:00:00Z", end: "2025-07-01T00:00:00Z" } })),
+      sign(complete("one-month.example", { period: { start: "2025-01-01T00:00:00Z", end: "2025-02-01T00:00:00Z" } })),
+      sign(complete("rolling-year.example", { period: { start: "2025-02-01T00:00:00Z", end: "2026-02-01T00:00:00Z" } })),
+      sign(operator("node.op-a.example", { start: "2026-01-01T00:00:00Z", end: "2026-02-01T00:00:00Z" })),
+      sign(operator("node.op-b.example", { start: "2025-01-01T00:00:00Z", end: "2026-01-01T00:00:00Z" })),
+      sign(operator("node.op-c.example", { start: "2025-01-01T00:00:00Z", end: "2025-07-01T00:00:00Z" })),
+      sign(operator("node.op-d.example", { start: "2025-03-01T00:00:00Z", end: "2026-03-01T00:00:00Z" })),
+    ] },
+    // 8.5: scope3-kgco2e of an operators entry may be negative (a counted 1.x event)
+    { name: "negative-scope3-in-an-entry", T: T0, pins: pubPins, select: ["S6.a", "S6.b", "S6.c"], declarations: [
+      sign(withExt(stub("negative-scope3.example", { entries: [ENTRY("a", { "scope3-kgco2e": -5 })], top: { ...common, "energy-consumption": 0, "scope-3": -0.005, "carbon-footprint": -0.005 } }), { "carbon-neutrality": { "offsets-retired-tCO2e": 0 } })),
+    ] },
+    // 3.3 rule 4: k of a figure written with an exponent counts the digits of its exact decimal (1.5e-7 has 8)
+    { name: "figures-written-with-an-exponent", T: T0, pins: pubPins, select: ["S6.c"], declarations: [
+      sign(stub("exponent-fail.example", { entries: [], evidence: false, top: { "energy-consumption": 1, "scope-2": 1.5e-7, "scope-3": 1.5e-7, "carbon-footprint": 3.5e-7 } })),
+      sign(stub("exponent-pass.example", { entries: [], evidence: false, top: { "energy-consumption": 1, "scope-2": 1.5e-7, "scope-3": 1.5e-7, "carbon-footprint": 3e-7 } })),
+    ] },
+    // S6 c names every absent member
+    { name: "footprint-without-scope-2-and-scope-3", T: T0, pins: pubPins, select: ["S6.c"], declarations: [
+      sign(stub("both-absent.example", { entries: [], evidence: false, top: { "energy-consumption": 1, "carbon-footprint": 2 } })),
+      sign(stub("scope-3-absent.example", { entries: [], evidence: false, top: { "energy-consumption": 1, "scope-2": 1, "carbon-footprint": 2 } })),
+    ] },
+    // S6 d on a paired object at zero published energy is judged against the primary's entries
+    { name: "paired-intensity-at-zero-energy", T: T0, pins: pubPins, select: ["S6.i"], declarations: zeroEnergyPairs() },
     // a wrong-typed optional extension member is read as absent and reported as INFO (8.1), with or without a ledger
     { name: "wrong-typed-optional-members", T: T0, pins: pubPins, select: ["S6.a"], declarations: [
       sign(plain("mistyped-plain.example", { "carbon-neutrality": { "offsets-retired-tCO2e": "12" }, "hardware-lifecycle": { "expected-service-life-years": "5" } })),

@@ -29,27 +29,27 @@
  *    SHOULD where `carbon-neutrality` is published, so the object conforms either way.
  *
  * Every name comes from the profile descriptor (`../sfc-ledger-profile.ts`). The
- * figures are the ones the deep check recomputes (`derive.ts`), so what is
+ * figures are the ones the deep check recomputes (`deriveFor` of the checker), so what is
  * written here agrees with C-SFC-7 by construction, and the self-check at the end
  * proves it for the object written.
  *
- * This directory is a port of the reference checker in `sfc-compliance/lib/`, written
- * against the same spec. `test/sfc-ledger-2-vectors.test.ts` runs the vectors in
- * `sfc-compliance/vectors` through it and keeps the two in step.
+ * The derivation and every check are the reference checker's (`../sfc-checker.ts`, the vendored
+ * `sfc-compliance/lib/`); this file is the publisher-side glue: the configuration checks, the
+ * mapping of a derivation to the wire members (`publish.ts`) and the refusals.
  *
  * Spec: https://github.com/andreibesleaga/awesome-blockchain-greentech/blob/main/Innovative%20Projects/SFC_COMPLIANCE.md
  */
 import type { RawMetrics } from "sustainability-wellknown-publisher";
 import { SFC_LEDGER_PROFILE_2_0 as PROFILE } from "../sfc-ledger-profile";
-import { CheckLimit, type Clock } from "./deadline";
-import { deepCheck } from "./deep";
-import { CARBON_SHIFT, derive, ENERGY_SHIFT, evidenceValue, locationFigures, shiftOf, topLevel, type Derivation } from "./derive";
+import {
+  CARBON_SHIFT, ENERGY_SHIFT, activeIn, addMonths, before, buildContext, deepCheck, deriveFor, evidenceValue, isCheckLimit, isHttpsUri, isInstant, isMonthBound,
+  locationFigures, monthsBetween, nodeProfileComplete, sameHost, shiftOf, timeInfo, topLevel, type Ctx, type Derivation, type Json, type Row,
+} from "../sfc-checker";
 import { Bridge2Error, refuse2, type ReadExcerptV2 } from "./excerpt";
-import { withLimits } from "./limits";
-import { buildContext, type Ctx, type Pins } from "./ledger";
-import { nodeProfileComplete, timeInfo } from "./window";
-import { activeIn, type Entry } from "./registry";
-import { before, isCalendarYear, isHttpsUri, isInstant, isMonthBound, isUtcMonthPeriod, monthsBetween, sameHost, FAIL, type Json, type Row } from "./primitives";
+
+/** What the caller pinned out of band (the checker's `pins`). */
+export type Pins = NonNullable<Parameters<typeof buildContext>[0]["pins"]>;
+export type Clock = () => number;
 
 export type BridgeLevel = "operator" | "network";
 export type EnergyUnit = "Wh" | "kWh" | "MWh" | "GWh";
@@ -101,12 +101,16 @@ export interface Bridge2Result {
   rows: Row[];
 }
 
+const isUtcMonthPeriod = (p: { start: string; end: string }): boolean => p.end === addMonths(p.start, 1);
+/** A calendar year: January to the next January. */
+const isCalendarYear = (p: { start: string; end: string }): boolean => p.start.slice(5, 7) === "01" && p.end === addMonths(p.start, 12);
+
 /** 7.1, 7.2 rule 6: month-bound bounds; network one calendar year; operator one month or one calendar year. */
 function checkPeriod(opts: Bridge2Options): void {
   const { start, end } = opts.period;
   if (!isMonthBound(start) || !isMonthBound(end)) refuse2("E-PERIOD", `both period bounds must be month-bound (YYYY-MM-01T00:00:00Z), got ${start} to ${end}`);
   const oneMonth = isUtcMonthPeriod({ start, end });
-  const oneYear = isCalendarYear({ start, end }, true);
+  const oneYear = isCalendarYear({ start, end });
   if (opts.mode === "network" && !oneYear) refuse2("E-PERIOD", `a network declaration covers one calendar year, got ${start} to ${end}`);
   if (opts.mode === "operator" && !oneMonth && !oneYear) refuse2("E-PERIOD", `an operator declaration covers one month or one calendar year, got ${start} to ${end}`);
 }
@@ -139,21 +143,21 @@ function checkOptions(opts: Bridge2Options, read: ReadExcerptV2): void {
 }
 
 /** The counted operators for the object (7.1): every operator active in a month of the period, or the one operator whose Registry origin is the target. */
-function countedEntries(ctx: Ctx, opts: Bridge2Options): Entry[] {
+function countedEntries(ctx: Ctx, opts: Bridge2Options): Json[] {
   const months = monthsBetween(opts.period.start, opts.period.end);
   if (opts.mode === "network") {
     if (!sameHost(ctx.network, opts.target)) refuse2("E-OPERATOR", `the network of the read is ${ctx.network}, the target is ${opts.target} (D2)`);
-    return ctx.registry.filter((en) => months.some((m) => activeIn(en, m)));
+    return ctx.registry.filter((en: Json) => months.some((m) => activeIn(en, m)));
   }
-  const entry = ctx.registry.find((en) => sameHost(en.origin, opts.target));
+  const entry = ctx.registry.find((en: Json) => sameHost(en.origin, opts.target));
   if (!entry) refuse2("E-OPERATOR", `no Registry entry has origin ${opts.target}`);
   if (!months.some((m) => activeIn(entry, m))) refuse2("E-OPERATOR", `${entry.operator} is not active in ${opts.period.start} to ${opts.period.end}`);
   return [entry];
 }
 
 /** 8.2: from the ledger, `hardware-lifecycle` is written when every counted operator's hardware declaration is complete; else omitted (never `false` on this basis). */
-function hardwareExtension(entries: Entry[]): Json | undefined {
-  if (!entries.length || !entries.every((en) => nodeProfileComplete(en.nodeProfile))) return undefined;
+function hardwareExtension(entries: Json[]): Json | undefined {
+  if (!entries.length || !entries.every((en: Json) => nodeProfileComplete(en.nodeProfile))) return undefined;
   return { "general-purpose-hardware": true, "single-use-asic-required": false };
 }
 
@@ -173,7 +177,7 @@ function baseMembers(opts: Bridge2Options, d: Derivation): Json {
 }
 
 /** The primary object, market-based, in wire form (7.4, 7.5, 8). */
-function primaryObject(opts: Bridge2Options, d: Derivation, entries: Entry[], networkOfRead: string): Json {
+function primaryObject(opts: Bridge2Options, d: Derivation, entries: Json[], networkOfRead: string): Json {
   const t = topLevel(d, { energyUnit: opts.energyUnit ?? "kWh", carbonUnit: opts.carbonUnit ?? "kgCO2e", consensus: opts.consensusMechanism, level: opts.mode });
   const { "measurement-method": _m, ...figures } = t.top;
   const topology = { ...t.networkTopology };
@@ -237,7 +241,7 @@ const BLOCKING = /^(D[2-6]|C-SFC-7)(\.|$)/;
 /** The self-check: the deep check over the object just written; a FAIL of a blocking row means the read is faulty (5.5) and nothing is published. */
 function selfCheck(ctx: Ctx, primary: Json, location: Json | undefined): Row[] {
   const rows = deepCheck(ctx, timeInfo(ctx), primary, location ? [primary, location] : [primary]);
-  const failed = rows.filter((r) => r.result === FAIL && BLOCKING.test(r.id));
+  const failed = rows.filter((r: Row) => r.result === "FAIL" && BLOCKING.test(r.id));
   if (failed.length) refuse2("E-LEDGER", `the deep check fails on this read: ${failed.slice(0, 6).map((r) => `${r.id}${r.scope ? ` (${r.scope})` : ""}${r.detail ? `: ${r.detail}` : ""}`).join("; ")}`);
   return rows;
 }
@@ -254,16 +258,16 @@ export function bridge2(read: ReadExcerptV2, opts: Bridge2Options): Bridge2Resul
   } catch (e) {
     if (e instanceof Bridge2Error) throw e;
     // a read that takes longer than the limit of one check is refused, in fixed words
-    if (e instanceof CheckLimit) refuse2("E-LEDGER", `the checks of this read stopped: ${e.message}`);
+    if (isCheckLimit(e)) refuse2("E-LEDGER", `the checks of this read stopped: ${(e as Error).message}`);
     // defence in depth: the exception text is never echoed, it may carry the read's content
     return refuse2("E-LEDGER", "the checks of this read stopped on a value they could not read");
   }
 }
 
 function bridgeChecked(read: ReadExcerptV2, opts: Bridge2Options): Bridge2Result {
-  const ctx = buildContext({ excerpt: read.excerpt, parameters: opts.parameters, pins: opts.pins, clock: opts.clock }, withLimits());
+  const ctx = buildContext({ excerpt: read.excerpt, parameters: opts.parameters, pins: opts.pins, clock: opts.clock });
   const entries = countedEntries(ctx, opts);
-  const d = derive({ ...ctx, registry: entries }, opts.updated, opts.period);
+  const d = deriveFor({ ...ctx, registry: entries }, opts.updated, opts.period, null, "network");
   if (d.incompleteEnergy && d.incompleteCarbon && opts.disclosureUri === undefined) {
     refuse2("E-DISCLOSURE", "the object is incomplete for energy and for carbon, so it carries no numeric member; it must then carry disclosure-uri (7.4, 7.5 rule 3); configure disclosureUri");
   }

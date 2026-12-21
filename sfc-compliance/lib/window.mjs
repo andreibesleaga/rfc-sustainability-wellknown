@@ -1,6 +1,7 @@
 /** Window checks: C-SFC-1, C-SFC-2 (ledger form), C-SFC-3, C-SFC-4, C-SFC-6 (3.2, 4.4, 9.2). */
-import { dec, add, cmp, mulInt, ZERO, shift, fromNumber } from "./decimal.mjs";
-import { eKey, decOf, coverageHolds } from "./rules.mjs";
+import { dec, add, cmp, ZERO, fromNumber } from "./decimal.mjs";
+import { eKey, coverageHolds } from "./rules.mjs";
+import { energyKwh, shiftOf, ENERGY_SHIFT } from "./units.mjs";
 import { replay } from "./replay.mjs";
 import { activeIn } from "./registry.mjs";
 import { addCalendarMonths, before, cmpInstant, dueOf, isInstant, windowOf, epoch } from "./time.mjs";
@@ -63,7 +64,7 @@ function blocked(ctx, ti, f) {
 const effective = (f, en, type, m) => f.st.E.get(eKey(en.operator, type, m));
 
 /** C-SFC-1: every active operator-month of the window has an effective `EnergyAttested`. */
-export function csfc1(ctx, ti, f) {
+function csfc1(ctx, ti, f) {
   const scope = WINDOW_LABEL(f.w);
   const b = blocked(ctx, ti, f);
   if (b) return row("C-SFC-1", NE, b, scope);
@@ -72,17 +73,24 @@ export function csfc1(ctx, ti, f) {
   return row("C-SFC-1", PASS, f.uncovered.length ? "INFO window not fully covered" : undefined, scope);
 }
 
+/** The kWh of the effective `EnergyAttested` events of the operator-months in `st`, and the operator-months with none. */
+export function energySum(st, opMonths) {
+  let sum = ZERO;
+  const silentMonths = [];
+  for (const om of opMonths) {
+    const e = st.E.get(eKey(om.en.operator, "EnergyAttested", om.m));
+    if (e) sum = add(sum, fromNumber(e.ev.event.payload.kWhConsumed)); else silentMonths.push(om);
+  }
+  return { sum, silentMonths };
+}
+
 /** C-SFC-2, ledger form: the energy of the window is below CAP (order of 9.2: FAIL, then NOT-EVALUABLE, then PASS). */
-export function csfc2Ledger(ctx, ti, f) {
+function csfc2Ledger(ctx, ti, f) {
   const scope = WINDOW_LABEL(f.w);
   const b = blocked(ctx, ti, f);
   if (b) return row("C-SFC-2", NE, b, `ledger ${scope}`);
-  let sum = ZERO;
-  const silent = [];
-  for (const { en, m } of f.opMonths) {
-    const e = effective(f, en, "EnergyAttested", m);
-    if (e) sum = add(sum, decOf(e.ev.event.payload.kWhConsumed)); else silent.push(`${en.operator} ${m.slice(0, 7)}`);
-  }
+  const { sum, silentMonths } = energySum(f.st, f.opMonths);
+  const silent = silentMonths.map(({ en, m }) => `${en.operator} ${m.slice(0, 7)}`);
   const unread = hasUnjudgedAlgorithm(f, f.opMonths);
   if (cmp(sum, CAP_KWH) >= 0) return row("C-SFC-2", FAIL, "sum at or above CAP", `ledger ${scope}`);
   if (silent.length || f.uncovered.length) {
@@ -126,7 +134,7 @@ export function csfc4(ctx, months, cutoff, scope, blockReason) {
 }
 
 /** C-SFC-3: every operator active in the window declares complete node hardware; reported DECLARED, never "C2 passed". */
-export function csfc3(ctx, ti, f) {
+function csfc3(ctx, ti, f) {
   const scope = WINDOW_LABEL(f.w);
   if (!ctx.registry.length) return row("C-SFC-3", NE, "no Registry", scope);
   const ens = ctx.registry.filter((en) => f.w.some((m) => activeIn(en, m)));
@@ -150,8 +158,6 @@ export function normaliseMechanism(s) {
   const t = asciiLower(s).replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "").replace(/[ _-]+/g, "-");
   return t === "pow" ? "proof-of-work" : t;
 }
-const UNIT_KWH = { Wh: -3, kWh: 0, MWh: 3, GWh: 6 };
-
 /** Test 1 of C-SFC-6, not proof-of-work: { result, detail, info } from the platform statement and `consensus-mechanism`. */
 function notProofOfWork(platform, consensusMechanism) {
   const mechanism = normaliseMechanism(platform?.mechanism);
@@ -163,7 +169,7 @@ function notProofOfWork(platform, consensusMechanism) {
 }
 
 /** C-SFC-6: the worst of test 1 and test 2 (the named case), FAIL then NOT-EVALUABLE then PASS. */
-export function csfc6(ctx, ti, f, consensusMechanism, c2row) {
+function csfc6(ctx, ti, f, consensusMechanism, c2row) {
   const platform = ctx.params.platform;
   const scope = "platform";
   const t1 = notProofOfWork(platform, consensusMechanism);
@@ -189,7 +195,7 @@ function platformCase(ctx, ti, f, platform, c2row) {
   return cmp(kwh, CAP_KWH) < 0 ? { result: PASS } : { result: FAIL, detail: "node bound at or above CAP" };
 }
 /** N x P x O x 8 784 h / 1 000, exact. */
-export function nodeBound(n, p, o) {
+function nodeBound(n, p, o) {
   const x = [n, p, o].map((v) => fromNumber(v));
   let acc = x[0];
   for (const y of x.slice(1)) acc = { n: acc.n * y.n, s: acc.s + y.s };
@@ -205,7 +211,7 @@ function badAssessmentMembers(a) {
   const bad = [];
   if (!(isObject(p) && isUtcInstant(p.start) && isUtcInstant(p.end))) bad.push("period");
   if (!isNonNegativeNumber(a.figure)) bad.push("figure");
-  if (!Object.hasOwn(UNIT_KWH, a.unit)) bad.push("unit");
+  if (shiftOf(ENERGY_SHIFT, a.unit) === undefined) bad.push("unit");
   return bad;
 }
 
@@ -217,8 +223,7 @@ function publicCase(ti, a) {
   // instants compare as the moments they denote (3.2): a fraction or a trailing zero does not break the equality
   if (cmpInstant(addCalendarMonths(p.start, 12), p.end) !== 0) return { result: FAIL, detail: "period is not 12 calendar months" };
   if (before(addCalendarMonths(p.end, 18), ti.T)) return { result: FAIL, detail: "assessment ended more than 18 months before T" };
-  const sh = UNIT_KWH[a.unit];
-  const kwh = sh >= 0 ? mulInt(fromNumber(a.figure), 10 ** sh) : shift(fromNumber(a.figure), -sh);
+  const kwh = energyKwh(a.figure, a.unit);
   return cmp(kwh, CAP_KWH) < 0 ? { result: PASS } : { result: FAIL, detail: "figure at or above CAP" };
 }
 
@@ -232,4 +237,4 @@ export function windowRows(ctx, ti, consensus, withC4) {
   rows.push(...csfc6(ctx, ti, f, consensus, c2));
   return { rows, f, c1, c2 };
 }
-export { windowFacts, blocked, WINDOW_LABEL };
+export { windowFacts };

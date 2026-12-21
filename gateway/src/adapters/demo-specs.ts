@@ -527,7 +527,7 @@ async function runSfcSelfCheck2(document: unknown): Promise<void> {
   // the served text is what is checked, so the body is read as I-JSON (the gateway builds the object itself, so no duplicate can arise; the path is the real one)
   const declarationText = JSON.stringify(document);
   const shallow = await shallowCheck(document, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK], T: readAt, declarationText });
-  const deep = deepCheck(document, SFC_LEDGER_2_FIXTURE, { T: readAt, parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS, declarationText });
+  const deep = await deepCheck(document, SFC_LEDGER_2_FIXTURE, { T: readAt, parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS, declarationText });
   const bad = failingRows(shallow, deep);
   if (bad.length > 0) throw new Error(`sfc-ledger-bridge (profile 2.0) self-check failed:\n  ${bad.join("\n  ")}`);
 }
@@ -811,7 +811,7 @@ export function demoSpecs(opts: DemoSpecOptions): LiveSpec[] {
       signingJwk: SFC_LEDGER_TEST_PRIVATE_JWK,
       selfCheck: async (subject) => {
         const shallow = await shallowCheck(subject.document, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK] });
-        const deep = deepCheck(subject.document, SFC_LEDGER_FIXTURE);
+        const deep = await deepCheck(subject.document, SFC_LEDGER_FIXTURE);
         const bad = [...shallow.rows, ...deep.rows].filter((r) => r.status === "FAIL").map((r) => `${r.id}: ${r.detail}`);
         if (bad.length > 0) throw new Error(`sfc-ledger-bridge self-check failed:\n  ${bad.join("\n  ")}`);
       },

@@ -2,7 +2,7 @@
 import re
 from fractions import Fraction
 from urllib.parse import urljoin
-from .base import A, DepthLimit, DECLARED, FAIL, INFO, NE, PASS, add_calendar_months, at_or_before, before, canonicalize, ed_verify, epoch, figure_ok, from_number, is_hex64, is_host, is_https_uri, is_instant, is_int, is_month_bound, is_num, is_num_type, jlist, number_text, read_ijson, row, same_target, shift, to_text, unb64u
+from .base import A, DepthLimit, add_months, DECLARED, FAIL, INFO, NE, PASS, add_calendar_months, at_or_before, before, canonicalize, ed_verify, epoch, figure_ok, from_number, is_hex64, is_host, is_https_uri, is_instant, is_int, is_month_bound, is_num, is_num_type, jlist, number_text, read_ijson, row, same_target, shift, to_text, unb64u
 from .model import ENERGY_SHIFT, CARBON_SHIFT
 from .decl import ext_of, label_of, same_period_target
 from .window import CAP_KWH
@@ -12,9 +12,10 @@ _MAC = re.compile(r"HS\d+", A)
 
 
 def digits_after_point(x):
-    t = number_text(x)
-    i = t.find(".")
-    return 0 if i < 0 else len(t) - i - 1
+    """k of a figure (3.3 rule 4): the digits after the point of its exact decimal; the RFC 8785 text may carry an exponent."""
+    mantissa, _, exponent = number_text(x).partition("e")
+    fraction = mantissa.partition(".")[2]
+    return max(0, len(fraction) - int(exponent or "0"))
 
 
 def _deep_equal(a, b):
@@ -72,30 +73,40 @@ def s3(obj, level, claims, pins, body_issues):
         bad("signature rejected")
     alg = header.get("alg") if isinstance(header, dict) else None
     if not rejected:
+        keys = (pins.get("operatorKeys") if level == "operator" else pins.get("publisherKeys")) or []
+        # 9.3 S3: with a key pinned for the level, an `alg` that no pinned key can serve is rejected.
+        # This cross-check verifies Ed25519 only; the vectors pin Ed25519 keys, which cannot serve ES256.
+        ed_keys = [k for k in keys if k.get("kty", "OKP") == "OKP"]
         if level == "operator" and claims and alg != "Ed25519":
             fail.append("operator declaration must use Ed25519")
-        elif alg == "ES256":
-            info.append("signed, not verified against a pinned key")
-        elif alg != "Ed25519":
-            info.append("algorithm not supported")
-        else:
-            keys = (pins.get("operatorKeys") if level == "operator" else pins.get("publisherKeys")) or []
-            if not keys:
-                if "signed payload differs" not in info:
-                    info.append("signed, not verified against a pinned key")
+        elif alg not in ("Ed25519", "ES256"):
+            if keys:
+                bad("signature rejected")
             else:
-                msg = ("%s.%s" % (parts[0], parts[1])).encode("ascii")
-                ok = False
-                for k in keys:
-                    pub = unb64u(k["x"])
-                    if pub and ed_verify(pub, msg, sig_b)[0]:
-                        ok = True
-                        break
-                if ok:
-                    if not fail and "signed payload differs" not in info:
-                        return [row("S3", PASS, "verified under a pinned key", label)]
-                else:
-                    bad("signature rejected")
+                info.append("algorithm not supported")
+        elif alg == "ES256":
+            if keys and not any(k.get("kty") == "EC" for k in keys):
+                bad("signature rejected")
+            elif "signed payload differs" not in info:
+                info.append("signed, not verified against a pinned key")
+        elif keys and not ed_keys:
+            bad("signature rejected")
+        elif not ed_keys:
+            if "signed payload differs" not in info:
+                info.append("signed, not verified against a pinned key")
+        else:
+            msg = ("%s.%s" % (parts[0], parts[1])).encode("ascii")
+            ok = False
+            for k in ed_keys:
+                pub = unb64u(k["x"])
+                if pub and ed_verify(pub, msg, sig_b)[0]:
+                    ok = True
+                    break
+            if ok:
+                if not fail and "signed payload differs" not in info:
+                    return [row("S3", PASS, "verified under a pinned key", label)]
+            else:
+                bad("signature rejected")
     if fail:
         return [row("S3", FAIL, jlist(fail), label)]
     return [row("S3", INFO, jlist(info), label)]
@@ -151,8 +162,8 @@ def evidence_tokens(ev, level):
             ok = (isinstance(o, dict) and isinstance(o.get("operator"), str) and is_host(o.get("origin"))
                   and (o.get("energy-head", False) is None or is_hex64(o.get("energy-head"))) and (o.get("carbon-head", False) is None or is_hex64(o.get("carbon-head")))
                   and is_int(o.get("energy-events")) and is_int(o.get("carbon-events"))
-                  and all(is_num(o.get(k), 0) for k in ("kwh", "scope1-kgco2e", "scope3-kgco2e", "offsets-kgco2e"))
-                  and is_num_type(o.get("scope2-kgco2e")) and isinstance(o.get("offset-coverage-every-period"), bool))
+                  and all(is_num(o.get(k), 0) for k in ("kwh", "scope1-kgco2e", "offsets-kgco2e"))
+                  and is_num_type(o.get("scope2-kgco2e")) and is_num_type(o.get("scope3-kgco2e")) and isinstance(o.get("offset-coverage-every-period"), bool))
             if not ok:
                 t.append("ledger-evidence-2.operators[%d]" % i)
     if level == "network" and not isinstance(ev.get("network-offset-coverage"), bool):
@@ -293,8 +304,9 @@ def s6(obj, level, siblings, label, mistyped=None):
     else:
         rows.append(row("S6.b", INFO, "not derivable: no ledger-evidence-2", label))
     if obj.get("carbon-footprint") is not None:
-        if obj.get("scope-2") is None or obj.get("scope-3") is None:
-            rows.append(row("S6.c", NE, "%s absent" % ("scope-2" if obj.get("scope-2") is None else "scope-3"), label))
+        absent = ["%s absent" % k for k in ("scope-2", "scope-3") if obj.get(k) is None]
+        if absent:
+            rows.append(row("S6.c", NE, jlist(absent), label))
         elif cs is None:
             rows.append(row("S6.c", NE, "carbon-unit absent", label))
         else:
@@ -326,7 +338,7 @@ def s6(obj, level, siblings, label, mistyped=None):
         rows.append(row("S6.h", INFO, "superseded name present", label))
     paired = next((o for o in (siblings or []) if o is not obj and same_period_target(o, obj) and o.get("carbon-accounting") == "location-based"), None)
     if paired is not None and obj.get("carbon-accounting") == "market-based":
-        rows.append(s6i(obj, paired, has_ev, label))
+        rows.append(s6i(obj, paired, has_ev, label, entries))
     return rows
 
 
@@ -381,7 +393,7 @@ def s6f(level, ev, entries, nz, label):
     return row("S6.f", PASS if expect == nz else FAIL, None if expect == nz else "expected %s" % expect, label)
 
 
-def s6i(primary, paired, has_ev, label):
+def s6i(primary, paired, has_ev, label, entries):
     bad = []
     es, pes = ENERGY_SHIFT.get(primary.get("energy-unit")), ENERGY_SHIFT.get(paired.get("energy-unit"))
     c1, pc = CARBON_SHIFT.get(primary.get("carbon-unit")), CARBON_SHIFT.get(paired.get("carbon-unit"))
@@ -399,7 +411,7 @@ def s6i(primary, paired, has_ev, label):
         if not tolerance_pass(paired["carbon-footprint"], k_of(paired["carbon-footprint"]), pc, ts)["ok"]:
             bad.append("carbon-footprint")
     if paired.get("carbon-intensity-gCO2e-per-kWh") is not None and paired.get("scope-2") is not None and paired.get("energy-consumption") is not None and pes is not None and pc is not None:
-        if s6d(paired, [], has_ev, label)["result"] == FAIL:
+        if s6d(paired, entries, has_ev, label)["result"] == FAIL:
             bad.append("carbon-intensity-gCO2e-per-kWh")
     return row("S6.i", FAIL if bad else PASS, jlist(bad), label)
 
@@ -478,6 +490,29 @@ def _figure_publishable(x):
     return figure_ok(abs(x))
 
 
+def _period_tokens(obj, level):
+    """7.1, 8.5: month-bound bounds; the period is one calendar year, or at operator level also one month."""
+    p = obj.get("period") or {}
+    if not (is_month_bound(p.get("start")) and is_month_bound(p.get("end"))):
+        return ["period not month-bound"]
+    one_month = level == "operator" and p["end"] == add_months(p["start"], 1)
+    return [] if one_month or calendar_year(p, True) is not None else ["period length"]
+
+
+def _figure_tokens(obj, prefix=""):
+    """3.3 rule 3: the published figures of an object (its members and its offsets figure) within the digit limit."""
+    offsets = (ext_of(obj, "carbon-neutrality") or {}).get("offsets-retired-tCO2e")
+    named = [(k, obj.get(k)) for k in ("energy-consumption", "scope-1", "scope-2", "scope-3", "carbon-footprint", "carbon-intensity-gCO2e-per-kWh")]
+    return ["%sfigure:%s" % (prefix, name) for name, x in named + [("offsets-retired-tCO2e", offsets)] if is_num_type(x) and not _figure_publishable(x)]
+
+
+def _entry_figure_tokens(ev):
+    """3.3 rule 3: the members of each `operators` entry within the digit limit."""
+    entries = ev.get("operators") if isinstance(ev.get("operators"), list) else []
+    return ["figure:operators[%d].%s" % (i, k) for i, o in enumerate(entries) if isinstance(o, dict)
+            for k in ("kwh", "scope1-kgco2e", "scope2-kgco2e", "scope3-kgco2e", "offsets-kgco2e") if is_num_type(o.get(k)) and not _figure_publishable(o[k])]
+
+
 def csfc5(obj, level, siblings, T, skew, s2valid, s3rows):
     t = []
     ev = ext_of(obj, "ledger-evidence-2")
@@ -505,15 +540,11 @@ def csfc5(obj, level, siblings, T, skew, s2valid, s3rows):
             t.append("signed absent")
         elif any(r["id"] == "S3" and r["result"] == FAIL for r in s3rows):
             t.append("signed")
-        p = obj.get("period") or {}
-        if not (is_month_bound(p.get("start")) and is_month_bound(p.get("end"))):
-            t.append("period not month-bound")
         if not re.fullmatch(r"2\.[0-9]+", str(ev.get("profile-version")), A):
             t.append("profile-version")
-    if ev is not None:
-        for k in ("energy-consumption", "scope-1", "scope-2", "scope-3", "carbon-footprint", "carbon-intensity-gCO2e-per-kWh"):
-            if is_num_type(obj.get(k)) and not _figure_publishable(obj[k]):
-                t.append("figure:" + k)
+        t.extend(_period_tokens(obj, level))
+        t.extend(_figure_tokens(obj))
+        t.extend(_entry_figure_tokens(ev))
     if is_instant(obj.get("updated")) and epoch(obj["updated"]) > epoch(T) + skew:
         t.append("updated after T")
     paired = None
@@ -528,6 +559,8 @@ def csfc5(obj, level, siblings, T, skew, s2valid, s3rows):
         for k in need:
             if paired.get(k) is None:
                 t.append("paired:" + k)
+        if ev is not None:
+            t.extend(_figure_tokens(paired, "paired:"))
     return row("C-SFC-5", FAIL if t else PASS, jlist(t), label_of(obj))
 
 

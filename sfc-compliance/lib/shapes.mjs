@@ -8,7 +8,7 @@ import { isObject, isHex64, isB64Url, isDid, isHost, isHttpsUri, isUriAbs, isInt
 export const METHODS = ["hardware-metered", "hardware-estimated", "cloud-billing", "third-party-modeled"];
 export const HARDWARE = ["general-purpose-x86", "arm64-server", "rpi-cluster", "cloud-instance", "accelerator-server"];
 export const REUSE = ["donate-to-education", "resell-refurbished", "recycle-WEEE-certified"];
-export const MAX_FIGURE = 999999999999999;
+const MAX_FIGURE = 999999999999999;
 
 const STRING_MAX = 4096;
 const isStr = (v) => typeof v === "string" && Buffer.byteLength(v, "utf8") <= STRING_MAX;
@@ -63,7 +63,7 @@ export function eventShape(e) {
   return c.done();
 }
 
-export function nodeProfileShape(n, c, path = "nodeProfile") {
+function nodeProfileShape(n, c, path = "nodeProfile") {
   const ok = isObject(n) && HARDWARE.includes(n.hardwareClass) && n.asicForbidden === true
     && isFullDate(n.purchasedAt) && isFullDate(n.expectedRetireAt)
     && REUSE.includes(n.reusePolicy) && (n.serviceLifeMonths === undefined || isInt(n.serviceLifeMonths, 1));

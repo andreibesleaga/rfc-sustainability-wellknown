@@ -7,7 +7,7 @@
  * Deterministic: fixed instants, the public RFC 8032 test key, no network, no wall clock.
  * Spec: https://github.com/andreibesleaga/awesome-blockchain-greentech/blob/main/Innovative%20Projects/SFC_COMPLIANCE.md
  */
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join, resolve } from "node:path";
@@ -16,12 +16,11 @@ import { validateDocument } from "sustainability-wellknown-consumer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { demoSpecs } from "../src/adapters/demo-specs";
 import { bridge2 } from "../src/adapters/sfc-ledger-2/bridge";
-import * as ed from "../src/adapters/sfc-ledger-2/ed25519";
 import { Bridge2Error, excerptFormatOf, readExcerptV2 } from "../src/adapters/sfc-ledger-2/excerpt";
 import {
   SFC_LEDGER_DEMO_2_DOMAIN, SFC_NETWORK_2_DOMAIN, SFC_OPERATOR_2_DOMAIN, deepCheck, isReadUnderSfc2, ledgerAccessUriOf, readExcerpt, sfcLedgerBridgeAdapter, shallowCheck, type CheckReport,
 } from "../src/adapters/sfc-ledger-bridge";
-import { MECHANISMS } from "../src/adapters/sfc-ledger-2/window";
+import { MECHANISMS } from "../src/adapters/sfc-checker";
 import {
   SFC_LEDGER_2_DISCLOSURE_URI, SFC_LEDGER_2_FIXTURE, SFC_LEDGER_2_METHODOLOGY_URI, SFC_LEDGER_2_PARAMETERS, SFC_LEDGER_2_PERIOD, SFC_LEDGER_2_PINS, SFC_LEDGER_2_PROVIDER, SFC_LEDGER_2_UPDATED,
   SFC_LEDGER_FIXTURE, SFC_LEDGER_TEST_PRIVATE_JWK, SFC_LEDGER_TEST_PUBLIC_JWK, SFC_NETWORK_2_EXAMPLE, SFC_NETWORK_2_EXAMPLE_LOCATION, SFC_OPERATOR_2_EXAMPLE,
@@ -124,28 +123,6 @@ const signed = (doc: Json): Promise<Json> => signDeclaration(clone(doc) as Susta
 // 1. The excerpt reader, format version 2
 // ---------------------------------------------------------------------------
 
-describe("Ed25519 verdicts", () => {
-  const triple = () => {
-    const jwk = generateKeyPairSync("ed25519").privateKey.export({ format: "jwk" }) as { kty: string; crv: string; x: string; d: string };
-    const msg = Buffer.from("a message", "utf8");
-    return { pub: Buffer.from(jwk.x, "base64url"), msg, sig: ed.signWithJwk(jwk, msg) };
-  };
-
-  it("a valid signature verifies, and a wrong message is a mismatch", () => {
-    const { pub, msg, sig } = triple();
-    expect(ed.verify(pub, msg, sig)).toEqual({ ok: true });
-    expect(ed.verify(pub, Buffer.from("another message"), sig)).toEqual({ ok: false, reason: "mismatch" });
-  });
-
-  it("a different split of the same bytes is never answered from the cached verdict of the valid triple", () => {
-    const { pub, msg, sig } = triple();
-    expect(ed.verify(pub, msg, sig)).toEqual({ ok: true });
-    const shortPub = pub.subarray(0, 31);
-    const longSig = Buffer.concat([pub.subarray(31), sig]);
-    expect(ed.verify(shortPub, msg, longSig)).toEqual({ ok: false, reason: "encoding-length" });
-  });
-});
-
 describe("excerpt format 2 reader", () => {
   it("reads the recorded three-operator network and keeps every member as received", () => {
     const read = readExcerptV2(SFC_LEDGER_2_FIXTURE);
@@ -180,34 +157,37 @@ describe("excerpt format 2 reader", () => {
   });
 
   const x = () => clone(SFC_LEDGER_2_FIXTURE) as Json;
-  const defects: [string, (e: Json) => void, string][] = [
-    ["a profile that is not 2.<digits>", (e) => { e["profile-version"] = "1.2"; }, "excerpt.profile-version"],
-    ["profile 3.0", (e) => { e["profile-version"] = "3.0"; }, "excerpt.profile-version"],
-    ["a network that is not a host", (e) => { e.network = "https://ledger.example"; }, "excerpt.network"],
-    ["a read-at that is not an instant", (e) => { e["read-at"] = "2026-05-02"; }, "excerpt['read-at']"],
-    ["a lower-case t in read-at", (e) => { e["read-at"] = "2026-05-02t00:10:00Z"; }, "excerpt['read-at']"],
-    ["a missing registrar", (e) => { delete e.registrar; }, "excerpt.registrar"],
-    ["a registrar key of another curve", (e) => { e.registrar.jwk.crv = "P-256"; }, "excerpt.registrar"],
-    ["a Registry that is not an array", (e) => { e.registry = {}; }, "excerpt.registry"],
-    ["a Registry entry without origin", (e) => { delete e.registry[1].origin; }, "excerpt.registry[1]"],
-    ["a Registry entry with a mid-month interval", (e) => { e.registry[0].active[0].from = "2024-12-15T00:00:00Z"; }, "excerpt.registry[0]"],
-    ["a Registry entry that forbids a member", (e) => { e.registry[2].commit = "x"; }, "excerpt.registry[2]"],
-    ["a ledger that is not an array", (e) => { e.ledger = null; }, "excerpt.ledger"],
-    ["a ledger entry without a hash", (e) => { delete e.ledger[3].hash; }, "excerpt.ledger[3]"],
-    ["a ledger entry with a short hash", (e) => { e.ledger[3].hash = "ab"; }, "excerpt.ledger[3]"],
-    ["a ledger entry whose event has no payload", (e) => { delete e.ledger[4].event.payload; }, "excerpt.ledger[4].event"],
-    ["voids that are not void acts", (e) => { e.voids = [{ commit: "2026-03-01T00:00:00Z", target: "ab", sig: { alg: "Ed25519", value: "x" } }]; }, "excerpt.voids[0]"],
-    ["a void act with an extra member", (e) => { e.voids = [{ commit: "2026-03-01T00:00:00Z", target: "0".repeat(64), sig: { alg: "Ed25519", value: "x" }, why: "no" }]; }, "excerpt.voids[0]"],
-    ["a checkpoint with an extra member", (e) => { e.checkpoint = { network: "ledger.example", "read-at": READ_AT, chains: [], sig: { alg: "Ed25519", value: "x" }, extra: 1 }; }, "excerpt.checkpoint"],
-    ["a notice that is not text", (e) => { e.notice = 5; }, "excerpt.notice"],
+  // [what is wrong, the edit, the code the bridge answers with, a word of the message]. The reader refuses the structure
+  // the checker walks; a Registry entry, a checkpoint or a hash that is the wrong value is the checks' business, and a read
+  // on which they FAIL is refused as E-LEDGER.
+  const defects: [string, (e: Json) => void, string, string][] = [
+    ["a profile that is not 2.<digits>", (e) => { e["profile-version"] = "1.2"; }, "E-SHAPE", "excerpt.profile-version"],
+    ["profile 3.0", (e) => { e["profile-version"] = "3.0"; }, "E-SHAPE", "excerpt.profile-version"],
+    ["a network that is not a host", (e) => { e.network = "https://ledger.example"; }, "E-SHAPE", "network"],
+    ["a read-at that is not an instant", (e) => { e["read-at"] = "2026-05-02"; }, "E-SHAPE", "read-at"],
+    ["a lower-case t in read-at", (e) => { e["read-at"] = "2026-05-02t00:10:00Z"; }, "E-SHAPE", "read-at"],
+    ["a missing registrar", (e) => { delete e.registrar; }, "E-SHAPE", "excerpt.registrar"],
+    ["a registrar key of another curve", (e) => { e.registrar.jwk.crv = "P-256"; }, "E-SHAPE", "excerpt.registrar"],
+    ["a Registry that is not an array", (e) => { e.registry = {}; }, "E-SHAPE", "registry"],
+    ["a Registry entry without origin", (e) => { delete e.registry[1].origin; }, "E-LEDGER", "D2.entry"],
+    ["a Registry entry with a mid-month interval", (e) => { e.registry[0].active[0].from = "2024-12-15T00:00:00Z"; }, "E-LEDGER", "D2.entry"],
+    ["a Registry entry that forbids a member", (e) => { e.registry[2].commit = "x"; }, "E-LEDGER", "D2.entry"],
+    ["a ledger that is not an array", (e) => { e.ledger = null; }, "E-SHAPE", "ledger"],
+    ["a ledger entry without a hash", (e) => { delete e.ledger[3].hash; }, "E-SHAPE", "ledger entry 3"],
+    ["a ledger entry with a short hash", (e) => { e.ledger[3].hash = "ab"; }, "E-LEDGER", "D3"],
+    ["a ledger entry whose event has no payload", (e) => { delete e.ledger[4].event.payload; }, "E-SHAPE", "excerpt.ledger[4].event"],
+    ["voids that are not void acts", (e) => { e.voids = [{ commit: "2026-03-01T00:00:00Z", target: "ab", sig: { alg: "Ed25519", value: "x" } }]; }, "E-SHAPE", "excerpt.voids"],
+    ["a void act with an extra member", (e) => { e.voids = [{ commit: "2026-03-01T00:00:00Z", target: "0".repeat(64), sig: { alg: "Ed25519", value: "x" }, why: "no" }]; }, "E-SHAPE", "excerpt.voids"],
+    ["a checkpoint with an extra member", (e) => { e.checkpoint = { network: "ledger.example", "read-at": READ_AT, chains: [], sig: { alg: "Ed25519", value: "x" }, extra: 1 }; }, "E-LEDGER", "D4.checkpoint"],
+    ["a notice that is not text", (e) => { e.notice = 5; }, "E-SHAPE", "excerpt.notice"],
   ];
-  for (const [name, edit, path] of defects) {
-    it(`refuses ${name} with [E-SHAPE] naming ${path}`, () => {
+  for (const [name, edit, code, word] of defects) {
+    it(`refuses ${name} with [${code}] naming ${word}`, () => {
       const e = x();
       edit(e);
-      const err = refusal(() => readExcerptV2(e));
-      expect(err.code).toBe("E-SHAPE");
-      expect(err.message).toContain(path);
+      const err = refusal(() => run(e));
+      expect(err.code).toBe(code);
+      expect(err.message).toContain(word);
     });
   }
 
@@ -342,10 +322,10 @@ describe("bridge output, SFC profile 2.0", () => {
     expect(carbonSilent.extensions[CN]["net-zero-status"]).toBe("partial");
   });
 
-  it("the INCOMPLETE object still passes the deep check, and its verdict names the silent month", () => {
+  it("the INCOMPLETE object still passes the deep check, and its verdict names the silent month", async () => {
     const x = yearWorld({ skip: (j, i, t) => j === 1 && i === 7 && t === "carbon" }).w.excerpt();
     const o = run(x);
-    const report = deepCheck(o.primary, x, { parameters: PARAMETERS, pins: PINS });
+    const report = (await deepCheck(o.primary, x, { parameters: PARAMETERS, pins: PINS }));
     expect(blocking(report)).toEqual([]);
     expect(row(report, "C-SFC-7").status).toBe("PASS");
     expect(rows(report, "C-SFC-4").find((x) => x.scope?.startsWith("period"))!.status).toBe("FAIL");
@@ -475,7 +455,7 @@ describe("bridge output, SFC profile 2.0", () => {
     expect(refusal(() => run(w.excerpt())).message).toContain("L10");
   });
 
-  it("an operator declaration for a year is accepted, and an operator declaration for a month too", () => {
+  it("an operator declaration for a year is accepted, and an operator declaration for a month too", async () => {
     const x = yearWorld().w.excerpt();
     const annual = run(x, { mode: "operator", target: "node.op-a.example", consensusMechanism: undefined, networkDeclarationUri: "https://ledger.example/.well-known/sustainability-data" });
     expect(annual.primary["target-type"]).toBe("origin");
@@ -486,7 +466,7 @@ describe("bridge output, SFC profile 2.0", () => {
     const monthly = run(x, { mode: "operator", target: "node.op-b.example", period: JAN, consensusMechanism: undefined });
     expect(monthly.primary["energy-consumption"]).toBe(1100);
     expect(monthly.primary.extensions[NT]["validated-node-count"]).toBeUndefined();
-    expect(blocking(deepCheck(monthly.primary, x, { parameters: PARAMETERS, pins: PINS }))).toEqual([]);
+    expect(blocking((await deepCheck(monthly.primary, x, { parameters: PARAMETERS, pins: PINS })))).toEqual([]);
   });
 
   const refusals: [string, Json, string][] = [
@@ -714,9 +694,9 @@ describe("shallowCheck and deepCheck read the rows of SFC profile 2.0", () => {
     expect(rows(r, "C-SFC-5")).toEqual([]);
   });
 
-  it("the deep check of the served declaration against the read passes C-SFC-7 and reports each row with its scope", () => {
+  it("the deep check of the served declaration against the read passes C-SFC-7 and reports each row with its scope", async () => {
     const out = build();
-    const r = deepCheck(out.primary, SFC_LEDGER_2_FIXTURE, { parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS, T: READ_AT });
+    const r = (await deepCheck(out.primary, SFC_LEDGER_2_FIXTURE, { parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS, T: READ_AT }));
     expect(r.depth).toBe("deep");
     expect(r.ok).toBe(true);
     expect(row(r, "D1").status).toBe("PASS");
@@ -734,23 +714,23 @@ describe("shallowCheck and deepCheck read the rows of SFC profile 2.0", () => {
     expect(r.summary!.FAIL).toBe(0);
   });
 
-  it("C-SFC-6 test 1 admits crash-fault-tolerant (7.6: Raft, notary clusters), with the mechanism list of the profile descriptor", () => {
+  it("C-SFC-6 test 1 admits crash-fault-tolerant (7.6: Raft, notary clusters), with the mechanism list of the profile descriptor", async () => {
     expect([...MECHANISMS]).toEqual(["proof-of-work", "proof-of-stake", "proof-of-authority", "dag", "hybrid", "bft", "crash-fault-tolerant"]);
     const platform = { "hot-path": "Raft", access: "permissioned", mechanism: "crash-fault-tolerant", n: 10, "p-watts": 100, o: 1 };
     const doc = clone(build().primary);
     doc.extensions[NT]["consensus-mechanism"] = "Crash Fault Tolerant";
-    const r = deepCheck(doc, SFC_LEDGER_2_FIXTURE, { parameters: { ...SFC_LEDGER_2_PARAMETERS, platform }, pins: SFC_LEDGER_2_PINS, T: READ_AT });
+    const r = (await deepCheck(doc, SFC_LEDGER_2_FIXTURE, { parameters: { ...SFC_LEDGER_2_PARAMETERS, platform }, pins: SFC_LEDGER_2_PINS, T: READ_AT }));
     expect(row(r, "C-SFC-6").status).toBe("PASS");
     expect(rows(r, "C-SFC-6.info")).toEqual([]);
     // a consensus-mechanism text in the list that differs from the platform's is not noted either
     doc.extensions[NT]["consensus-mechanism"] = "crash-fault-tolerant";
-    const bft = deepCheck(doc, SFC_LEDGER_2_FIXTURE, { parameters: { ...SFC_LEDGER_2_PARAMETERS, platform: { ...platform, mechanism: "bft" } }, pins: SFC_LEDGER_2_PINS, T: READ_AT });
+    const bft = (await deepCheck(doc, SFC_LEDGER_2_FIXTURE, { parameters: { ...SFC_LEDGER_2_PARAMETERS, platform: { ...platform, mechanism: "bft" } }, pins: SFC_LEDGER_2_PINS, T: READ_AT }));
     expect(row(bft, "C-SFC-6").status).toBe("PASS");
     expect(rows(bft, "C-SFC-6.info")).toEqual([]);
   });
 
-  it("without a pinned registrar key the deep check is consistent but not authenticated (NOT-EVALUABLE, never PASS)", () => {
-    const r = deepCheck(build().primary, SFC_LEDGER_2_FIXTURE, { T: READ_AT, parameters: SFC_LEDGER_2_PARAMETERS });
+  it("without a pinned registrar key the deep check is consistent but not authenticated (NOT-EVALUABLE, never PASS)", async () => {
+    const r = (await deepCheck(build().primary, SFC_LEDGER_2_FIXTURE, { T: READ_AT, parameters: SFC_LEDGER_2_PARAMETERS }));
     expect(rows(r, "D2.entry").every((x) => x.status === "NOT-EVALUABLE" && x.detail === "registrar key not pinned")).toBe(true);
     expect(row(r, "C-SFC-7").status).toBe("NOT-EVALUABLE");
     expect(row(r, "C-SFC-7").detail).toBe("consistent but not authenticated");
@@ -768,22 +748,22 @@ describe("shallowCheck and deepCheck read the rows of SFC profile 2.0", () => {
     ["an operator set that omits an operator", (d) => { d.extensions[EV2].operators.pop(); }, /D2.operator-set/],
   ];
   for (const [name, edit, token] of deepDefects) {
-    it(`C-SFC-7 FAILs on ${name}`, () => {
+    it(`C-SFC-7 FAILs on ${name}`, async () => {
       const d = build().primary;
       edit(d);
-      const r = deepCheck(d, SFC_LEDGER_2_FIXTURE, { parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS, T: READ_AT });
+      const r = (await deepCheck(d, SFC_LEDGER_2_FIXTURE, { parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS, T: READ_AT }));
       expect(row(r, "C-SFC-7").status).toBe("FAIL");
       expect(row(r, "C-SFC-7").detail).toMatch(token);
       expect(r.ok).toBe(false);
     });
   }
 
-  it("a later correction is INFO, never FAIL, and both cut-offs are stated (D7)", () => {
+  it("a later correction is INFO, never FAIL, and both cut-offs are stated (D7)", async () => {
     const y = yearWorld({ names: ["a"] });
     const o = run(y.w.excerpt());
     const jan = y.w.events.find((e) => e.event.type === "CarbonAttested")!;
     y.w.carbon("did:web:op-a.example", month(1), { s2: 10_000, s3: 5, retirements: [retirement("RET-A-1", 1000, { at: "2025-02-02T00:00:00Z" })], netZero: false }, { supersedes: jan.hash, commit: "2026-03-05T00:00:00Z" });
-    const later = deepCheck(o.primary, y.w.excerpt(), { parameters: PARAMETERS, pins: PINS });
+    const later = (await deepCheck(o.primary, y.w.excerpt(), { parameters: PARAMETERS, pins: PINS }));
     expect(blocking(later)).toEqual([]);
     expect(rows(later, "D7").map((x) => x.status)).toEqual(["INFO"]);
     expect(rows(later, "D7")[0].detail).toBe("superseded since publication");
@@ -791,23 +771,23 @@ describe("shallowCheck and deepCheck read the rows of SFC profile 2.0", () => {
     expect(row(later, "C-SFC-7").status).toBe("PASS");
   });
 
-  it("a read in excerpt format 1 is NOT-EVALUABLE in D1 (12.1 rule 1), never FAIL", () => {
-    const r = deepCheck(build().primary, SFC_LEDGER_FIXTURE);
-    expect(row(r, "D1").status).toBe("NOT-EVALUABLE");
-    expect(row(r, "D1").detail).toBe("excerpt version absent");
+  it("a read in excerpt format 1 is NOT-EVALUABLE in D1 (12.1 rule 1), never FAIL", async () => {
+    const r = await deepCheck(build().primary, SFC_LEDGER_FIXTURE);
+    expect(row(r, "D1")).toMatchObject({ status: "NOT-EVALUABLE", detail: "excerpt version absent" });
     expect(row(r, "C-SFC-7").status).toBe("NOT-EVALUABLE");
+    expect(r.rows.some((x) => x.id === "ERROR")).toBe(false);
     expect(r.ok).toBe(true);
   });
 
-  it("an excerpt that names version 1 is NOT-EVALUABLE in D1 with the version quoted, a string version quoted, any other kind by kind", () => {
-    const detail = (version: unknown) => row(deepCheck(build().primary, { ...SFC_LEDGER_2_FIXTURE, "excerpt-version": version } as Json, { parameters: PARAMETERS, pins: PINS }), "D1").detail;
-    expect(detail(1)).toBe("excerpt version 1");
-    expect(detail("2")).toBe('excerpt version "2"');
-    expect(detail({ v: 2 })).toBe("excerpt version of type object");
+  it("an excerpt that names version 1 is NOT-EVALUABLE in D1 with the version quoted, a string version quoted, any other kind by kind", async () => {
+    const detail = async (version: unknown) => row((await deepCheck(build().primary, { ...SFC_LEDGER_2_FIXTURE, "excerpt-version": version } as Json, { parameters: PARAMETERS, pins: PINS })), "D1").detail;
+    expect(await detail(1)).toBe("excerpt version 1");
+    expect(await detail("2")).toBe('excerpt version "2"');
+    expect(await detail({ v: 2 })).toBe("excerpt version of type object");
   });
 
-  it("a read that is not a well-formed excerpt is NOT-EVALUABLE in D1 with the first violation, never D0 FAIL", () => {
-    const r = deepCheck(build().primary, { ...clone(SFC_LEDGER_2_FIXTURE), "read-at": "yesterday" });
+  it("a read that is not a well-formed excerpt is NOT-EVALUABLE in D1 with the first violation, never D0 FAIL", async () => {
+    const r = (await deepCheck(build().primary, { ...clone(SFC_LEDGER_2_FIXTURE), "read-at": "yesterday" }));
     expect(row(r, "D1").status).toBe("NOT-EVALUABLE");
     expect(row(r, "D1").detail).toBe("read is not a well-formed excerpt: read-at is not an instant");
     expect(row(r, "C-SFC-7").status).toBe("NOT-EVALUABLE");
@@ -815,18 +795,18 @@ describe("shallowCheck and deepCheck read the rows of SFC profile 2.0", () => {
     expect(r.ok).toBe(true);
   });
 
-  it("a stale read (the checker's clock more than 24 hours after read-at) is NOT-EVALUABLE", () => {
-    const r = deepCheck(build().primary, SFC_LEDGER_2_FIXTURE, { now: "2026-05-04T00:10:00Z", parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS });
+  it("a stale read (the checker's clock more than 24 hours after read-at) is NOT-EVALUABLE", async () => {
+    const r = (await deepCheck(build().primary, SFC_LEDGER_2_FIXTURE, { now: "2026-05-04T00:10:00Z", parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS }));
     expect(row(r, "D1").detail).toBe("stale read");
     expect(row(r, "C-SFC-7").status).toBe("NOT-EVALUABLE");
   });
 
-  it("never throws on a document or excerpt it cannot read: a row says so", () => {
-    expect(deepCheck({ extensions: { [EV2]: {} } }, null).rows[0]).toMatchObject({ id: "D1", status: "NOT-EVALUABLE", detail: "read is not a well-formed excerpt: not an object" });
-    expect(deepCheck({ extensions: { [EV2]: {} } }, { "excerpt-version": 2 }).ok).toBeDefined();
+  it("never throws on a document or excerpt it cannot read: a row says so", async () => {
+    expect((await deepCheck({ extensions: { [EV2]: {} } }, null)).rows[0]).toMatchObject({ id: "D1", status: "NOT-EVALUABLE", detail: "read is not a well-formed excerpt: not an object" });
+    expect((await deepCheck({ extensions: { [EV2]: {} } }, { "excerpt-version": 2 })).ok).toBeDefined();
   });
 
-  it("ledgerAccessUriOf names the pointer of a 2.0 declaration", () => {
+  it("ledgerAccessUriOf names the pointer of a 2.0 declaration", async () => {
     expect(ledgerAccessUriOf(build().primary)).toBe(ACCESS.replace(ACCESS, `https://${"ledger.example"}/sfc/read`));
     expect(ledgerAccessUriOf([build().primary])).toBe(ACCESS);
   });
@@ -879,7 +859,7 @@ describe("the SFC 2.0 demonstrations in the gateway", () => {
     expect((await shallowCheck(doc, { trustedKeys: [SFC_LEDGER_TEST_PUBLIC_JWK], T: READ_AT })).ok).toBe(true);
     const input = await (await fetch(url(`/${SFC_LEDGER_DEMO_2_DOMAIN}/input`))).json();
     expect(input).toEqual(JSON.parse(JSON.stringify(SFC_LEDGER_2_FIXTURE)));
-    const deep = deepCheck(doc, input, { parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS, T: READ_AT });
+    const deep = (await deepCheck(doc, input, { parameters: SFC_LEDGER_2_PARAMETERS, pins: SFC_LEDGER_2_PINS, T: READ_AT }));
     expect(row(deep, "C-SFC-7").status).toBe("PASS");
   });
 

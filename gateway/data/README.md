@@ -75,8 +75,8 @@ See [GUIDE.md](../GUIDE.md#adding-a-subject) for the mechanical steps.
 | `saas-platform.example.json` | *synthetic* | 2025 | location-based | — invented — | reserved `.example` name |
 | `cloud-demo.example.json` | *synthetic* upstream provider | 2025 | market-based | — invented — | tenant-scoped declaration; reserved `.example` name |
 | `tenant-demo.example.json` | *synthetic* downstream organization | 2025 | market-based | — invented — | names the declaration above through `upstream`; reserved `.example` name |
-| `sfc-network.example.json` | *synthetic* network-level system | 2025 | market-based | — invented — | one annual, system-wide figure set for a many-party network; reserved `.example` name |
-| `sfc-operator.example.json` | *synthetic* operator inside that network | 2025 | market-based | — invented — | names `sfc-network.example` through an extension; no `upstream` (it meters its own machines); reserved `.example` name |
+| `sfc-network.example.json` | *synthetic* network-level system (an SFC 1.1.1 example; SFC profile 2.0 has its own, `sfc-network-2.example`) | 2025 | market-based | — invented — | one annual, system-wide figure set for a many-party network; reserved `.example` name |
+| `sfc-operator.example.json` | *synthetic* operator inside that network (an SFC 1.1.1 example; 2.0: `sfc-operator-2.example`) | 2025 | market-based | — invented — | names `sfc-network.example` through an extension; no `upstream` (it meters its own machines); reserved `.example` name |
 
 **Withheld — kept for the record, not served** (rule 7; see "Rights in the sources"):
 

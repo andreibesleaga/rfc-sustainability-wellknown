@@ -3,9 +3,10 @@
  * `ledger-evidence-2` value. The derivation itself is the checker's (../../lib/derive.mjs); this module
  * only turns it into published numbers, so the vectors and the checker never hold two derivations.
  */
-import { deriveFor, ENERGY_SHIFT, CARBON_SHIFT, convert, round6, locationFigures } from "../../lib/derive.mjs";
+import { deriveFor, round6, locationFigures } from "../../lib/derive.mjs";
+import { ENERGY_SHIFT, CARBON_SHIFT, convert } from "../../lib/units.mjs";
 import { EXT } from "../../lib/declaration.mjs";
-import { eq, fromNumber, toText, add, divRound, mulInt, shift, isZero } from "../../lib/decimal.mjs";
+import { eq, fromNumber, toText, divRound, mulInt, shift, isZero } from "../../lib/decimal.mjs";
 
 /** The JSON number published for an exact decimal; throws unless its RFC 8785 text equals the value. */
 function toPublished(a) {

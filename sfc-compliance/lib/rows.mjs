@@ -10,7 +10,7 @@ export function row(id, result, detail, scope) {
   if (detail !== undefined && detail !== "") r.detail = detail;
   return r;
 }
-/** Worst of results: FAIL, then NOT-EVALUABLE, then PASS. */
-export const worst = (...results) => results.reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a));
+/** Worst of results: FAIL, then NOT-EVALUABLE, then PASS (PASS for none). */
+export const worst = (...results) => results.reduce((a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a), PASS);
 /** Sorted, de-duplicated tokens joined by "; ", the detail form of the vectors. */
 export const list = (xs) => [...new Set(xs)].sort().join("; ");

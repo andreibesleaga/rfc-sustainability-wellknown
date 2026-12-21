@@ -251,7 +251,7 @@ async function readLedger(flags, io, uri, allowHttp) {
 const noAccess = (profile2, why) => ({ rows: [{ id: "D1", status: profile2 ? "NOT-EVALUABLE" : "REFUSED", detail: `no ledger access: ${why}` }] });
 
 /** The deep check over the read, by profile; the 2.0 checks take the texts, so the read is parsed as I-JSON. */
-function deepReport(lib, declaration, read, profile2, texts, flags, parameters, clockNow) {
+async function deepReport(lib, declaration, read, profile2, texts, flags, parameters, clockNow) {
   if (!profile2) return lib.deepCheck(declaration, read.body, flags["--scope2-method"] ? { scope2MethodDefault: flags["--scope2-method"] } : {});
   const text = { ...(texts.declaration !== undefined ? { declarationText: texts.declaration } : {}), ...(read.text !== undefined ? { excerptText: read.text } : {}) };
   return lib.deepCheck(declaration, read.body, { ...deepOptions(flags, parameters, clockNow), ...text });
@@ -297,7 +297,7 @@ export async function runCheck(argv, lib, io = defaultIo) {
   try {
     read = await readLedger(flags, io, uri, allowHttp);
     io.out(`deep check (read ${flags["--excerpt"] ? "from file" : uri !== undefined ? "from " + safe(uri) : "unavailable"})`);
-    deep = read === undefined ? noAccess(profile2, "the declaration names no ledger-access-uri") : deepReport(lib, declaration, read, profile2, { declaration: fetched.text }, flags, parameters, clockNow);
+    deep = read === undefined ? noAccess(profile2, "the declaration names no ledger-access-uri") : await deepReport(lib, declaration, read, profile2, { declaration: fetched.text }, flags, parameters, clockNow);
   } catch (err) {
     deep = noAccess(profile2, err instanceof Error ? err.message : String(err));
   }

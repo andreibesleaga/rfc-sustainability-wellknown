@@ -37,6 +37,9 @@ COPY data ./data
 # The canonical wire-format example documents (byte-identical copies of the
 # repository's example-responses/, enforced by test).
 COPY examples ./examples
+# The SFC checker: a byte-identical copy of ../sfc-compliance/lib, enforced by test
+# (refresh with `npm run sync:checker`).
+COPY vendor ./vendor
 
 # Run unprivileged (the `node` user ships with the base image).
 USER node

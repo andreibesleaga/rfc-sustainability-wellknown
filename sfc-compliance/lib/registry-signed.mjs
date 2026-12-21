@@ -11,7 +11,7 @@ import { extOf } from "./declaration.mjs";
 import { row, PASS } from "./rows.mjs";
 
 /** The check instant: the explicit T, the checker's clock, else the instant of the read. */
-export const checkInstant = (ctx) => ctx.input.T ?? ctx.input.now ?? ctx.readAt;
+const checkInstant = (ctx) => ctx.input.T ?? ctx.input.now ?? ctx.readAt;
 
 const operatorOf = (decl) => {
   const operators = extOf(decl, "ledger-evidence-2")?.operators;

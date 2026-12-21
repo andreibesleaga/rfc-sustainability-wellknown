@@ -370,7 +370,7 @@ These adapters are this gateway's own (`src/adapters/`), not the publisher packa
   months, from the profile's test vectors) becomes the signed market-based network
   declaration for 2025, with the `ledger-evidence-2`, `hardware-lifecycle`,
   `carbon-neutrality` and `network-topology` extensions. The code is in
-  `src/adapters/sfc-ledger-2/`. The excerpt is served at
+  `src/adapters/sfc-ledger-2/` and the vendored checker, `vendor/sfc-compliance/`. The excerpt is served at
   `/sfc-ledger-demo-2.example/input`, which is the declaration's `ledger-access-uri`.
   The gateway runs the shallow and deep checks on the served document at boot and
   refuses to start if either fails; a check already passed for the same document
@@ -465,19 +465,24 @@ closing sentence it prints the D9 record: whether the registrar key (and for whi
 and the methodology document were pinned, that the Registry records (D8) were not checked,
 the address rule, and that figures, the operator set and the readings are not established.
 
-### How the gateway's 2.0 code relates to the reference checker
+### The gateway runs the reference checker
 
-`src/adapters/sfc-ledger-2/` is a port of the reference checker in
-`sfc-compliance/lib/` (canonical text, decimals, Ed25519, replay, shallow and deep
-checks), written against the same spec. The two are kept in step by one test:
-`test/sfc-ledger-2-vectors.test.ts` runs the vectors in `sfc-compliance/vectors`
-through the gateway code and requires the expected rows exactly. A change to a rule
-therefore starts in the spec, then the reference checker and the vectors, then here.
+The gateway runs the reference checker itself. `vendor/sfc-compliance/` is a
+byte-identical copy of `sfc-compliance/lib/` (with its `package.json`, which carries
+the version the reports print), made by `npm run sync:checker` and enforced by
+`test/sfc-checker-vendor.test.ts`. `src/adapters/sfc-ledger-2/` keeps only the
+gateway's own part: the excerpt reader and the bridge that builds the published
+object. `test/sfc-ledger-2-vectors.test.ts` runs the vectors in
+`sfc-compliance/vectors` through the gateway and requires the expected rows exactly.
+A change to a rule starts in the spec, then the reference checker and the vectors,
+then `npm run sync:checker` here.
 
-Both verify an Ed25519 `signed` under a pinned Ed25519 key and an ES256 `signed`
-(RFC 7518 section 3.4) under a pinned P-256 key; a pinned key of the other type is
-not a candidate for the signature's algorithm. The gateway's own tests cover ES256
-(`test/adapters-sfc-ledger-2.test.ts`).
+The checker verifies an Ed25519 `signed` under a pinned Ed25519 key and an ES256
+`signed` (RFC 7518 section 3.4) under a pinned P-256 key; a pinned key of the other
+type is not a candidate for the signature's algorithm.
+
+A checker exit status of 0 is not a conformance statement: it means no row FAILed and no stage
+stopped; read the overall result line. `x5c` certificate chains are not supported: keys are pinned.
 
 ## 5. Signature and attestation
 

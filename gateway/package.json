@@ -18,7 +18,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "conformance": "node scripts/conformance.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "sync:checker": "node scripts/sync-checker.mjs"
   },
   "dependencies": {
     "rate-limiter-flexible": "^11.2.0",

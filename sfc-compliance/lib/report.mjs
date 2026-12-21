@@ -8,7 +8,7 @@ import { epoch, isInstant } from "./time.mjs";
 import { PASS, FAIL, NE, DECLARED, NOT_DECLARED, INFO, COMPLETE, INCOMPLETE, NOT_APPLICABLE } from "./rows.mjs";
 import { registrarKeys } from "./parameters.mjs";
 
-export const CHECKER_VERSION = "2.0.0";
+const CHECKER_VERSION = createRequire(import.meta.url)("../package.json").version;
 const WORDS = [PASS, FAIL, NE, DECLARED, NOT_DECLARED, INFO];
 const GATE_ROWS = ["C-SFC-1", "C-SFC-2", "C-SFC-4", "C-SFC-5", "C-SFC-6", "C-SFC-7"];
 
@@ -21,11 +21,10 @@ export function summaryOf(rows) {
 
 /**
  * The overall verdict: FAIL when any row FAILs; else NOT-EVALUABLE when an applicable gate row is
- * NOT-EVALUABLE, a stage stopped (an ERROR row) or the S1 fetch gave no document (an S1 row that is
- * NOT-EVALUABLE: the site was never read, so it is not out of scope); else NOT-APPLICABLE when no object
- * claims SFC and no gate row ran; else PASS.
+ * NOT-EVALUABLE, or a stage did not complete (an ERROR row, or the LIMIT row of a limit); else NOT-APPLICABLE
+ * when no object claims SFC and no gate row ran (an S1 row that is NOT-EVALUABLE is no gate row: 9.5); else PASS.
  */
-const stopsTheRun = (r) => r.id === "ERROR" || (r.result === NE && (r.id === "S1" || GATE_ROWS.includes(r.id)));
+const stopsTheRun = (r) => r.id === "ERROR" || r.id === "LIMIT" || (r.result === NE && GATE_ROWS.includes(r.id));
 
 export function overallVerdict(rows) {
   if (rows.some((r) => r.result === FAIL)) return FAIL;
@@ -35,16 +34,16 @@ export function overallVerdict(rows) {
 }
 
 /**
- * Exit status: 1 when any row FAILs (non-conformance, a failed check, a figure at or above CAP); else 2 when a
- * stage stopped (an ERROR row: the run is incomplete, so 0 would read as clean); else 0. Other NOT-EVALUABLE rows
- * leave it at 0.
+ * Exit status (9.5): 1 when any row FAILs (non-conformance, a failed check, a figure at or above CAP); else 2 when
+ * a stage did not complete (an ERROR row or a LIMIT row: the run is incomplete, so 0 would read as clean); else 0.
+ * Other NOT-EVALUABLE rows leave it at 0.
  */
 export function exitCodeOf(rows) {
   if (rows.some((r) => r.result === FAIL)) return 1;
-  return rows.some((r) => r.id === "ERROR") ? 2 : 0;
+  return rows.some((r) => r.id === "ERROR" || r.id === "LIMIT") ? 2 : 0;
 }
 
-export function consumerVersion() {
+function consumerVersion() {
   try { return createRequire(import.meta.url)("sustainability-wellknown-consumer/package.json").version; } catch { return "unknown"; }
 }
 

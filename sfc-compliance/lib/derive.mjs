@@ -1,6 +1,7 @@
 /** Sums over effective attestations (7.4, 7.5, 8.5): the figures a declaration must agree with. */
-import { add, ZERO, isZero, roundHalfEven, divRound, shift, mulInt, toText } from "./decimal.mjs";
-import { eKey, decOf } from "./rules.mjs";
+import { add, ZERO, isZero, roundHalfEven, divRound, mulInt, toText, fromNumber } from "./decimal.mjs";
+import { eKey } from "./rules.mjs";
+import { CARBON_SHIFT, convert, shiftOf } from "./units.mjs";
 import { replay } from "./replay.mjs";
 import { activeIn } from "./registry.mjs";
 import { monthsBetween, atOrBefore } from "./time.mjs";
@@ -8,20 +9,14 @@ import { METHODS } from "./shapes.mjs";
 import { scope2Basis1x, methodOf } from "./profile1x.mjs";
 import { extOf } from "./declaration.mjs";
 
-export const ENERGY_SHIFT = { Wh: -3, kWh: 0, MWh: 3, GWh: 6 };
-export const CARBON_SHIFT = { gCO2e: -3, kgCO2e: 0, tCO2e: 3 };
-/** The power-of-ten shift of `unit` in a unit table, or undefined for anything that is not an own key (a unit named "constructor" or "__proto__" is an unknown unit). */
-export const shiftOf = (table, unit) => (typeof unit === "string" && Object.hasOwn(table, unit) ? table[unit] : undefined);
-/** A value in a unit with power-of-ten shift `k` (value / 10^-k of the base unit), as a base-unit Dec. */
-export const convert = (x, k) => (k >= 0 ? shift(x, k) : mulInt(x, 10 ** -k));
 /** Round half to even to 6 decimals (3.3 rule 3). */
 export const round6 = (x) => roundHalfEven(x, 6);
 
 const payload = (ev) => ev.event.payload;
-const optional = (ev, key) => (payload(ev)[key] === undefined ? ZERO : decOf(payload(ev)[key]));
+const optional = (ev, key) => (payload(ev)[key] === undefined ? ZERO : fromNumber(payload(ev)[key]));
 
 /** Basis of a Scope 2 figure: 2.0 events are market-based. */
-export const scope2Basis = (ctx, ev) => (ev.kind === "2x" ? "market-based" : scope2Basis1x(ctx.params, payload(ev)));
+const scope2Basis = (ctx, ev) => (ev.kind === "2x" ? "market-based" : scope2Basis1x(ctx.params, payload(ev)));
 
 /** The running totals of one counted operator; `events1x` collects the hashes of its 1.x CarbonAttested events counted (D6 names them). */
 function operatorTotals(en) {
@@ -34,7 +29,7 @@ function addMonth(ctx, st, acc, en, month, o) {
   const carbon = st.E.get(eKey(en.operator, "CarbonAttested", month));
   if (!energy) acc.silentEnergy.push({ operator: en.operator, month });
   else {
-    o.kwh = add(o.kwh, decOf(payload(energy.ev).kWhConsumed));
+    o.kwh = add(o.kwh, fromNumber(payload(energy.ev).kWhConsumed));
     acc.nodesByMonth.set(month, acc.nodesByMonth.get(month) + payload(energy.ev).nodeCount);
     acc.methods.push(methodOf(payload(energy.ev)));
   }
@@ -54,17 +49,17 @@ function addCarbonMonth(ctx, acc, en, month, o, ev) {
   if (basis === "location-based" || basis === null) {
     acc.silentCarbon.push({ operator: en.operator, month, basis1x: basis ?? "unknown" });
     o.coverage = false;
-    if (basis === "location-based") acc.S2loc = add(acc.S2loc, decOf(q.scope2KgCO2e));
+    if (basis === "location-based") acc.S2loc = add(acc.S2loc, fromNumber(q.scope2KgCO2e));
     else acc.locationAvailable = false;
     return;
   }
   if (q.scope1KgCO2e !== undefined) acc.hasS1 = true;
   o.s1 = add(o.s1, optional(ev, "scope1KgCO2e"));
-  o.s2 = add(o.s2, decOf(q.scope2KgCO2e));
-  o.s3 = add(o.s3, decOf(q.scope3KgCO2e));
-  o.off = add(o.off, decOf(q.offsetsKgCO2e));
+  o.s2 = add(o.s2, fromNumber(q.scope2KgCO2e));
+  o.s3 = add(o.s3, fromNumber(q.scope3KgCO2e));
+  o.off = add(o.off, fromNumber(q.offsetsKgCO2e));
   if (q.netZero !== true) o.coverage = false;
-  if (ev.kind === "2x" && q.scope2LocationKgCO2e !== undefined) acc.S2loc = add(acc.S2loc, decOf(q.scope2LocationKgCO2e));
+  if (ev.kind === "2x" && q.scope2LocationKgCO2e !== undefined) acc.S2loc = add(acc.S2loc, fromNumber(q.scope2LocationKgCO2e));
   else acc.locationAvailable = false;
 }
 
@@ -82,7 +77,7 @@ function headsAndCounts(st, en, period, o) {
 }
 
 /** Derive the exact figures for `period` at `cutoff` over the counted operators of the read. */
-export function derive(ctx, cutoff, period) {
+function derive(ctx, cutoff, period) {
   const st = replay(ctx, cutoff);
   const months = monthsBetween(period.start, period.end);
   const counted = ctx.registry.filter((en) => months.some((m) => activeIn(en, m))).sort((a, b) => (a.operator < b.operator ? -1 : 1));

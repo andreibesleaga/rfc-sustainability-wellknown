@@ -9,7 +9,7 @@ import { registrarKeys, verifyUnder, methodologyPinned, takeoverOf } from "./par
 import { entry1xAuthenticated } from "./deep-registry.mjs";
 import { notes1x } from "./profile1x.mjs";
 import { atOrBefore, before, cmpInstant, dueOf, isInstant } from "./time.mjs";
-import { row, PASS, FAIL, NE, INFO, list } from "./rows.mjs";
+import { row, NE, FAIL, PASS, INFO, list, worst } from "./rows.mjs";
 import { extOf, usablePeriod } from "./declaration.mjs";
 
 const typeShort = (t) => (t === "EnergyAttested" ? "Energy" : "Carbon");
@@ -75,7 +75,7 @@ function d3EventRow(ctx, st, ev, op, limitsOfEvent) {
   return causes.length ? row("D3.event", NE, list(causes), evScope(ev)) : null;
 }
 
-const worstOf = (rows) => (rows.some((r) => r.result === FAIL) ? FAIL : rows.some((r) => r.result === NE) ? NE : PASS);
+const worstOf = (rows) => worst(...rows.map((r) => r.result));
 
 export function d3(ctx, st, cutoff, hits) {
   const rows = [];
@@ -133,7 +133,7 @@ const isChainCount = (c) => isObject(c) && typeof c.operator === "string" && typ
  * Does the checkpoint hold the member types the checks read? Every later step reads `read-at`, `chains` and the
  * digests without a further test, so this is the one place that makes that safe.
  */
-export function checkpointShapeOk(cp) {
+function checkpointShapeOk(cp) {
   const chainsOk = cp.chains === undefined || (Array.isArray(cp.chains) && cp.chains.every(isChainCount));
   const digestsOk = DIGEST_MEMBERS.every((m) => cp[m] === undefined || typeof cp[m] === "string");
   return isInstant(cp["read-at"]) && chainsOk && digestsOk;
@@ -161,24 +161,26 @@ function digestTokens(ctx, cp) {
   return tokens;
 }
 
+/** The D4.checkpoint rows and the chains the checkpoint lists but the read omits: { rows, missing }. */
 function checkpointRows(ctx) {
   const cp = ctx.checkpoint;
   const scope = "checkpoint";
-  if (!cp) return [row("D4.checkpoint", INFO, "absent: ledger read not authenticated: commit instants and completeness are the source's claim", scope)];
-  if (!isObject(cp) || Object.keys(cp).some((k) => !CHECKPOINT_MEMBERS.includes(k))) return [row("D4.checkpoint", FAIL, "mismatch: extra member", scope)];
-  if (!checkpointShapeOk(cp)) return [row("D4.checkpoint", FAIL, "mismatch: shape", scope)];
+  const only = (...rows) => ({ rows, missing: [] });
+  if (!cp) return only(row("D4.checkpoint", INFO, "absent: ledger read not authenticated: commit instants and completeness are the source's claim", scope));
+  if (!isObject(cp) || Object.keys(cp).some((k) => !CHECKPOINT_MEMBERS.includes(k))) return only(row("D4.checkpoint", FAIL, "mismatch: extra member", scope));
+  if (!checkpointShapeOk(cp)) return only(row("D4.checkpoint", FAIL, "mismatch: shape", scope));
   const current = registrarKeys(ctx).filter((k) => k.status === "current");
-  if (!current.length) return [row("D4.checkpoint", NE, "registrar key not pinned", scope)];
+  if (!current.length) return only(row("D4.checkpoint", NE, "registrar key not pinned", scope));
   const tokens = [];
   if (!verifyUnder(current, cp, ctx.checkDeadline).ok) tokens.push("signature");
   if (!sameHost(cp.network, ctx.network) || cmpInstant(cp["read-at"], ctx.readAt) !== 0) tokens.push("network or read-at");
   const chains = checkpointChains(ctx, cp);
   tokens.push(...chains.tokens, ...digestTokens(ctx, cp));
-  ctx.missingChains = [...new Set(chains.missing)].sort();
+  const missing = [...new Set(chains.missing)].sort();
   const rows = [row("D4.checkpoint", tokens.length ? FAIL : PASS, tokens.length ? `mismatch: ${list(tokens)}` : "verified", scope)];
-  for (const m of ctx.missingChains) rows.push(row("D4.info", INFO, `chain of ${m} not in read`, scope));
+  for (const m of missing) rows.push(row("D4.info", INFO, `chain of ${m} not in read`, scope));
   if (!tokens.length) rows.push(...unauthenticatedRows(ctx, cp, scope));
-  return rows;
+  return { rows, missing };
 }
 
 /** What a verified checkpoint does not cover: commit instants without `ledger-digest`, void acts without `voids-digest` (in that order, 9.4 D4). */
@@ -199,9 +201,12 @@ function declaredHeadsRow(ctx, cutoff, decl, level, label) {
   return [row("D4.declared", bad.length ? FAIL : PASS, list(bad), label)];
 }
 
+/**
+ * D4: chains (forks, takeovers), commit instants, the checkpoint and the declared heads. Returns { rows, gaps }:
+ * `gaps` names what leaves L9 unchecked for every chain (`missing` chains, `unverified` takeovers); D5 and C-SFC-7 read them.
+ */
 export function d4(ctx, cutoff, decl, level, label) {
-  const rows = [];
-  ctx.unverifiedTakeovers = [];
+  const rows = [], unverified = [];
   for (const [key, evs] of chainsOf(ctx, cutoff)) {
     ctx.checkDeadline();
     const [op, type] = key.split("|");
@@ -211,16 +216,17 @@ export function d4(ctx, cutoff, decl, level, label) {
     const result = tokens.length ? FAIL : notEvaluable ? NE : PASS;
     const causes = [...tokens, ...(take.unreachable ? ["old ledger unreachable"] : []), ...(take.unverified ? ["takeover not verified"] : [])];
     rows.push(row("D4.chain", result, list(causes), chainScope(op, type)));
-    if (take.unverified) ctx.unverifiedTakeovers.push(chainScope(op, type));
+    if (take.unverified) unverified.push(chainScope(op, type));
     for (const info of take.infos) rows.push(row("D4.info", INFO, info, chainScope(op, type)));
   }
   for (const ev of ctx.events) {
     ctx.checkDeadline();
     if (isInstant(ev.commit) && before(ctx.readAt, ev.commit)) rows.push(row("D4.event", FAIL, "commit after read-at", evScope(ev)));
   }
-  rows.push(...checkpointRows(ctx));
+  const checkpoint = checkpointRows(ctx);
+  rows.push(...checkpoint.rows);
   if (decl && decl.updated && extOf(decl, "ledger-evidence-2")) rows.push(...declaredHeadsRow(ctx, cutoff, decl, level, label));
-  return rows;
+  return { rows, gaps: { missing: checkpoint.missing, unverified } };
 }
 
 // ---- D5 -----------------------------------------------------------------------------------
@@ -246,20 +252,20 @@ function d5EventRow(ctx, st, ev) {
  * and a chain whose first event links to an earlier ledger that no pinned methodology document vouches for.
  * L9 reads every operator's events, so either gap makes each chain's D5 NOT-EVALUABLE.
  */
-export function l9Gaps(ctx) {
-  const missing = ctx.missingChains ?? [], unverified = ctx.unverifiedTakeovers ?? [];
+export function l9Gaps({ missing, unverified }) {
   return [...(missing.length ? [`chain of ${missing.join(", ")} not in read`] : []), ...(unverified.length ? [`takeover not verified: ${unverified.join(", ")}`] : [])];
 }
 
-export function d5(ctx, st, cutoff, hits) {
+export function d5(ctx, st, cutoff, hits, gaps) {
   const rows = [];
+  const l9 = l9Gaps(gaps);
   for (const [key, evs] of chainsOf(ctx, cutoff)) {
     const [op, type] = key.split("|");
     const evRows = evs.map((ev) => d5EventRow(ctx, st, ev)).filter(Boolean);
     let result = worstOf(evRows.filter((r) => r.result !== INFO));
     let detail = `${evs.length} events`;
     if (hits.length && result === PASS) { result = NE; detail = `limit: ${list(hits.map((h) => h.limit))}`; }
-    else if (l9Gaps(ctx).length && result === PASS) { result = NE; detail = `L9 not evaluable: ${l9Gaps(ctx).join("; ")}`; }
+    else if (l9.length && result === PASS) { result = NE; detail = `L9 not evaluable: ${l9.join("; ")}`; }
     rows.push(row("D5", result, detail, chainScope(op, type)), ...evRows);
     for (const ev of evs.filter((e) => e.kind === "1x")) { ctx.checkDeadline(); rows.push(...notes1x(ctx, st, ev, evs, evScope)); }
   }

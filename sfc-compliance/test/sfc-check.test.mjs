@@ -331,12 +331,12 @@ describe("fetching an origin (S1)", () => {
     expect(resultsOf(gone.json, "S1")).toEqual(["NOT-EVALUABLE"]);
   });
 
-  it("is NOT-EVALUABLE overall, exit status 0, when no document was read (refused, gone, plain http)", async () => {
+  it("is NOT-APPLICABLE overall, exit status 0, when no document was read (refused, gone, plain http): no gate row ran (9.5)", async () => {
     const down = async () => { throw new TypeError("fetch failed"); };
     const cases = [await run("ledger.example", reply("application/json", 403)), await run("ledger.example", reply("application/json", 404)),
       await run("ledger.example", down), await run("http://ledger.example", reply("application/json"))];
     for (const { json, code } of cases) {
-      expect(json.verdict).toBe("NOT-EVALUABLE");
+      expect(json.verdict).toBe("NOT-APPLICABLE");
       expect(code).toBe(0);
     }
   });
@@ -382,7 +382,8 @@ describe("the report", () => {
     expect(overallVerdict(rows(["S2", "PASS"], ["VERDICT", "NOT-APPLICABLE"]))).toBe("NOT-APPLICABLE");
     expect(overallVerdict(rows(["C-SFC-5", "PASS"], ["C-SFC-2", "PASS"]))).toBe("PASS");
     expect(overallVerdict(rows(["C-SFC-5", "PASS"], ["ERROR", "NOT-EVALUABLE"]))).toBe("NOT-EVALUABLE");
-    expect(overallVerdict(rows(["S1", "NOT-EVALUABLE"]))).toBe("NOT-EVALUABLE");
+    expect(overallVerdict(rows(["S1", "NOT-EVALUABLE"]))).toBe("NOT-APPLICABLE");
+    expect(overallVerdict(rows(["S1", "NOT-EVALUABLE"], ["LIMIT", "NOT-EVALUABLE"]))).toBe("NOT-EVALUABLE");
   });
 
   it("does not let a NOT-EVALUABLE row outside the gate hide a pass, and counts NOT-DECLARED", async () => {

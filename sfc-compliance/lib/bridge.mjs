@@ -1,14 +1,14 @@
 /** C-SFC-7: the declaration agrees with the ledger read (9.2, D6). */
 import { eq, shift, isZero, fromNumber, divRound, mulInt } from "./decimal.mjs";
-import { round6, convert, shiftOf, ENERGY_SHIFT, CARBON_SHIFT, locationFigures, deriveFor, headAndCountTokens } from "./derive.mjs";
-import { extOf, samePeriodTarget } from "./declaration.mjs";
+import { round6, locationFigures, deriveFor, headAndCountTokens } from "./derive.mjs";
+import { convert, shiftOf, ENERGY_SHIFT, CARBON_SHIFT } from "./units.mjs";
+import { extOf, samePeriodTarget, CARBON_GROUP } from "./declaration.mjs";
 import { row, PASS, FAIL, NE, list } from "./rows.mjs";
 import { l9Gaps } from "./deep-chains.mjs";
 
 const FAIL_PREFIXES = ["D2", "D3", "D4", "D5"];
-const num = (x) => fromNumber(x);
 /** The published number equals the exact value rounded half to even to 6 decimals. */
-const equalsRounded = (declared, exact) => typeof declared === "number" && Number.isFinite(declared) && eq(num(declared), round6(exact));
+const equalsRounded = (declared, exact) => typeof declared === "number" && Number.isFinite(declared) && eq(fromNumber(declared), round6(exact));
 
 function operatorTokens(declaredOperators, d) {
   const bad = headAndCountTokens(declaredOperators, d);
@@ -32,7 +32,7 @@ const figureMismatch = (value, exact, unitShift, incomplete) => unitShift === un
 /** Mismatch tokens of the energy figure of an object or its pair. */
 const energyTokens = (obj, d, token) => (obj["energy-consumption"] !== undefined && figureMismatch(obj["energy-consumption"], d.E, shiftOf(ENERGY_SHIFT, obj["energy-unit"]), d.incompleteEnergy) ? [token] : []);
 
-const intensityMismatch = (value, d) => d.incompleteEnergy || d.incompleteCarbon || isZero(d.E) || !eq(num(value), divRound(mulInt(d.S2, 1000), d.E, 6));
+const intensityMismatch = (value, d) => d.incompleteEnergy || d.incompleteCarbon || isZero(d.E) || !eq(fromNumber(value), divRound(mulInt(d.S2, 1000), d.E, 6));
 
 /** The top-level members that are compared, each with the test that says it does not match. */
 function topLevelChecks(obj, d, level) {
@@ -56,7 +56,7 @@ function topLevelTokens(obj, d, level) {
 }
 
 function pairedTokens(obj, d, siblings) {
-  const carbonOmitted = ["scope-2", "scope-3", "carbon-footprint"].every((k) => obj[k] === undefined);
+  const carbonOmitted = CARBON_GROUP.every((k) => obj[k] === undefined);
   const paired = carbonOmitted ? undefined : (siblings ?? []).find((o) => o !== obj && samePeriodTarget(o, obj) && o["carbon-accounting"] === "location-based");
   if (!paired) return [];
   const location = locationFigures(d, { carbonUnit: paired["carbon-unit"] });
@@ -66,39 +66,39 @@ function pairedTokens(obj, d, siblings) {
 
 function locationTokens(paired, location) {
   return ["scope-2", "carbon-footprint", "carbon-intensity-gCO2e-per-kWh"]
-    .filter((name) => paired[name] !== undefined && (!(name in location) || !eq(num(paired[name]), num(location[name]))))
+    .filter((name) => paired[name] !== undefined && (!(name in location) || !eq(fromNumber(paired[name]), fromNumber(location[name]))))
     .map((name) => `paired:${name}`);
 }
 
 /** Compare every figure a declaration publishes with the recomputed value. Returns mismatch tokens. */
-export function compareDeclared(obj, ev2, d, level, siblings) {
+function compareDeclared(obj, ev2, d, level, siblings) {
   const bad = operatorTokens(Array.isArray(ev2.operators) ? ev2.operators : [], d);
   if (level === "network") { if (!d.has1x && ev2["network-offset-coverage"] !== d.networkCoverage) bad.push("network-offset-coverage"); }
   else if ("network-offset-coverage" in ev2) bad.push("network-offset-coverage present");
   return [...bad, ...topLevelTokens(obj, d, level), ...pairedTokens(obj, d, siblings)];
 }
 
-/** Causes that make C-SFC-7 NOT-EVALUABLE before the figures are compared. */
-function blockers(ctx, decl, level, period, rows, hits, profileNotRead) {
+/** Causes that make C-SFC-7 NOT-EVALUABLE before the figures are compared. `known` holds what the stages found: `hits` (limits), `profileNotRead`, `gaps` (D4). */
+function blockers(decl, level, period, rows, { hits, profileNotRead, gaps }) {
   const ne = [];
   if (profileNotRead) ne.push("profile-version not read");
   if (!period) ne.push("period not one month or one calendar year");
   if (level === "operator" && typeof extOf(decl, "network-topology")?.["member-of-network"] !== "string") ne.push("member-of-network missing");
   if (hits.length) ne.push(`limit: ${list(hits.map((h) => h.limit))}`);
-  const l9 = rows.some((r) => r.id === "D5.event" && r.result === NE && String(r.detail).includes("L8b")) || l9Gaps(ctx).length > 0;
+  const l9 = rows.some((r) => r.id === "D5.event" && r.result === NE && String(r.detail).includes("L8b")) || l9Gaps(gaps).length > 0;
   if (l9) ne.push("L9 not evaluable");
-  if (ctx.unverifiedTakeovers?.length) ne.push(`takeover not verified: ${ctx.unverifiedTakeovers.join(", ")}`);
+  if (gaps.unverified.length) ne.push(`takeover not verified: ${gaps.unverified.join(", ")}`);
   if (rows.some((r) => r.id === "ERROR")) ne.push("a stage stopped");
   return ne;
 }
 
 /** The C-SFC-7 row, from the rows of D2 to D5 and the comparison of figures. */
-export function csfc7(ctx, decl, level, ev2, period, siblings, rows, hits, profileNotRead, label) {
+export function csfc7(ctx, decl, level, ev2, period, siblings, rows, known, label) {
   if (!ev2) return row("C-SFC-7", NE, "no ledger-evidence-2", label);
-  const ne = blockers(ctx, decl, level, period, rows, hits, profileNotRead);
+  const ne = blockers(decl, level, period, rows, known);
   const failed = rows.filter((r) => FAIL_PREFIXES.some((p) => r.id === p || r.id.startsWith(`${p}.`)) && r.result === FAIL);
   let tokens = [];
-  if (period && !profileNotRead) {
+  if (period && !known.profileNotRead) {
     const d = deriveFor(ctx, decl.updated, period, decl, level);
     tokens = compareDeclared(decl, ev2, d, level, siblings);
     if (d.has1x) ne.push(`1.x-form event in counted months: ${list(d.events1x)}`);

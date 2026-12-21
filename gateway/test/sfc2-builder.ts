@@ -5,8 +5,7 @@
  * Spec: https://github.com/andreibesleaga/awesome-blockchain-greentech/blob/main/Innovative%20Projects/SFC_COMPLIANCE.md (5.1 to 5.8)
  */
 import { SFC_LEDGER_TEST_PRIVATE_JWK } from "../src/adapters/sfc-ledger-fixture";
-import { signWithJwk } from "../src/adapters/sfc-ledger-2/ed25519";
-import { addMonths, b64u, canonicalize, dayAfter, hashOf, withoutSig } from "../src/adapters/sfc-ledger-2/primitives";
+import { addMonths, b64u, canonicalize, dayAfter, hashOf, signWithJwk, withoutSig } from "./sfc2-helpers";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;

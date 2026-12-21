@@ -10,17 +10,17 @@ import { declarationUriRows } from "./uris.mjs";
 import { deriveFor } from "./derive.mjs";
 import { hasOnlyOldEvidence, legacyRows } from "./profile1x.mjs";
 import { row, PASS, FAIL, NE, INFO, COMPLETE, INCOMPLETE, NOT_APPLICABLE } from "./rows.mjs";
-import { extOf, levelOf, claimsSfc, labelOf, samePeriodTarget, hasEvidence, usablePeriod, mistypedMembers } from "./declaration.mjs";
+import { levelOf, claimsSfc, labelOf, samePeriodTarget, hasEvidence, usablePeriod, mistypedMembers, isNetworkObject, CARBON_GROUP } from "./declaration.mjs";
 import { isInstant, sameHost } from "./forms.mjs";
+import { CheckLimit, limitRow } from "./deadline.mjs";
 
-const CARBON_GROUP = ["scope-2", "scope-3", "carbon-footprint"];
 const carbonOmitted = (o) => hasEvidence(o) && CARBON_GROUP.every((k) => o[k] === undefined);
 const energyOmitted = (o) => hasEvidence(o) && o["energy-consumption"] === undefined;
 /** An object seen alone is INCOMPLETE when a 7.5 member group is omitted. */
 const looksIncomplete = (o) => energyOmitted(o) || carbonOmitted(o);
 
 /** S2 for each object, from the published consumer library in strict mode (the -10 wire; `legacyCompat` off, as 9.3 prescribes). */
-export function s2Rows(objs, limits) {
+function s2Rows(objs, limits) {
   if (objs.length > limits.declarationObjects) return { rows: [row("S2", NE, "limit: objects in a declaration array")], valid: [] };
   const valid = objs.map((o) => validateDocument(o, { legacyCompat: false }).valid);
   return { rows: objs.map((o, i) => row("S2", valid[i] ? PASS : FAIL, undefined, labelOf(o))), valid };
@@ -63,9 +63,18 @@ function verdictRow(ctx, o, level) {
  * context or null). Returns { rows } in report order.
  */
 export function shallowCheck(run) {
+  const rows = [];
+  try { collectRows(run, rows); } catch (e) {
+    if (!(e instanceof CheckLimit)) throw e;
+    rows.push(limitRow(e));   // the rows made before the limit stay (9.5)
+  }
+  return { rows };
+}
+
+function collectRows(run, rows) {
   const { served, objs, input, limits } = run;
   const s2 = s2Rows(served, limits);
-  const rows = [...s2.rows, ...declarationUriRows(served, input.retrievalUri ?? null)];
+  rows.push(...s2.rows, ...declarationUriRows(served, input.retrievalUri ?? null));
   const paired = pairingRows(objs);
   const claimed = (o) => claimsSfc(o) || (run.rawClaims && objs.length === 1);
   const s3rows = new Map();
@@ -77,10 +86,8 @@ export function shallowCheck(run) {
   });
   rows.push(...selectionRows(run));
   objs.forEach((o, i) => rows.push(...objectRows(run, o, { s2valid: s2.valid[i], mistyped: mistypedMembers(served[i]) }, paired, s3rows, claimed)));
-  return { rows };
 }
 
-const isNetworkObject = (o) => o["target-type"] === "service" && typeof extOf(o, "network-topology")?.["member-of-network"] !== "string";
 const hostOfUri = (uri) => { try { return typeof uri === "string" ? new URL(uri).hostname : null; } catch { return null; } };
 
 /** When the document was fetched, each network object whose `target` is not the retrieval host is noted (9.3 S4). */

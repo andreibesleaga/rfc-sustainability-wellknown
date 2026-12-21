@@ -9,7 +9,7 @@
  *    (https://github.com/andreibesleaga/awesome-blockchain-greentech/blob/main/Innovative%20Projects/SFC_COMPLIANCE.md):
  *    excerpt format 2 (5.8), the acceptance rules and replay (5.5, 5.6), the
  *    mapping to the draft (7.1 to 7.5), the extensions (8) and the checks (9).
- *    Its code is in `sfc-ledger-2/`; this file wires it in: `sfcLedgerBridgeAdapter`
+ *    Its derivation and checks are the reference checker's (`sfc-checker.ts`), its publisher side is in `sfc-ledger-2/`; this file wires it in: `sfcLedgerBridgeAdapter`
  *    takes a 2.0 excerpt, `shallowCheck` and `deepCheck` take a declaration that
  *    carries `ledger-evidence-2`.
  *  - The 1.x reading below, frozen for `sfc-ledger-demo.example` (external material cites this exact document, so its bytes never change; a test pins their SHA-256): excerpt format 1, ledger profile 1.2 events (spec 12.1 and
@@ -82,12 +82,9 @@ import {
   verifyEmbeddedSignature,
   type PublicJwk,
 } from "sustainability-wellknown-consumer";
-import type { PinnedKey } from "./sfc-ledger-2/ledger";
 import { bridge2, checkBridge2Config, type Bridge2Options } from "./sfc-ledger-2/bridge";
 import { excerptFormatOf, readExcerptV2 } from "./sfc-ledger-2/excerpt";
-import { fetchRow, recordRow, runDeepChecks, runShallowChecks, summaryOf, type RunInput } from "./sfc-ledger-2/check";
-import { claimsSfc, extOf, objectsOf } from "./sfc-ledger-2/decl";
-import type { Row as Row2 } from "./sfc-ledger-2/primitives";
+import { claimsSfc, extOf, objectsOf, runChecks, summaryOf, type CheckInput, type CheckReport2, type PinnedKey, type Row as Row2 } from "./sfc-checker";
 import {
   HASH_ALGORITHMS,
   SFC_LEDGER_DESCRIPTORS,
@@ -95,6 +92,7 @@ import {
   SIGNATURE_ALGORITHMS,
   profileFor,
   supportedProfileVersions,
+  SFC_LEDGER_PROFILE_2_0,
   type SfcLedgerProfile,
 } from "./sfc-ledger-profile";
 
@@ -1221,6 +1219,9 @@ export interface CheckReport {
   rows: CheckRow[];
   /** 2.0 only: the rows counted by result word, the line spec 9.1 requires at the end of a report. */
   summary?: Record<string, number>;
+  /** 2.0 only: the checker's overall verdict (PASS, FAIL, NOT-EVALUABLE or NOT-APPLICABLE) and its S7/D9 record of what the run knew. */
+  verdict?: string;
+  record?: Record<string, unknown>;
 }
 
 /** A 2.0 row as the report type carries it. */
@@ -1243,8 +1244,10 @@ export function isReadUnderSfc2(doc: unknown): boolean {
   return objs.some((o) => claimsSfc(o) && !isEvidence1x(o));
 }
 
-function reportOf2(depth: "shallow" | "deep", rows: Row2[], summary: Record<string, number>): CheckReport {
-  return { depth, ok: rows.every((r) => r.result !== "FAIL" && r.id !== "ERROR"), rows: rows.map(checkRowOf), summary };
+function reportOf2(depth: "shallow" | "deep", run: Pick<CheckReport2, "rows" | "summary" | "record"> & { verdict?: string }): CheckReport {
+  const { rows } = run;
+  const stopped = (r: Row2): boolean => r.result === "FAIL" || r.id === "ERROR" || r.id === "LIMIT";
+  return { depth, ok: !rows.some(stopped), rows: rows.map(checkRowOf), summary: run.summary, verdict: run.verdict, record: run.record };
 }
 
 type Doc = Record<string, unknown>;
@@ -1361,27 +1364,69 @@ function pinsOf(trustedKeys: object[]): { publisherKeys: PinnedKey[]; operatorKe
   return { publisherKeys: keys, operatorKeys: keys };
 }
 
-/** The shallow check of SFC profile 2.0 (spec 9.3): S1 to S7 with C-SFC-2 (disclosure form) and C-SFC-5. Never throws. */
-function shallowCheck2(doc: unknown, opts: ShallowOptions): CheckReport {
-  const rows: Row2[] = [];
+/** S1 for a body the caller supplied or fetched (spec 9.3): the media type it was served as. */
+function fetchRow(f: NonNullable<ShallowOptions["fetched"]>): Row2 {
+  const type = (f.contentType ?? "").split(";")[0].trim().toLowerCase();
+  const named = `${f.url} answered ${type || "no media type"}`;
+  if (!f.url.startsWith("https:") && !f.httpAllowed) return { id: "S1", result: "NOT-EVALUABLE", detail: `plain http refused (https only): ${f.url}` };
+  const how = f.url.startsWith("https:") ? "" : " over plain http (allowed by the caller for a local instance)";
+  if (type === "application/sustainability-data+json") return { id: "S1", result: "PASS", detail: `${named}${how}` };
+  if (type === "application/json") return { id: "S1", result: "INFO", detail: `generic media type: ${named}${how}` };
+  return { id: "S1", result: "FAIL", detail: `${named}${how}` };
+}
+
+const NOT_FETCHED: Row2 = { id: "S1", result: "NOT-EVALUABLE", detail: "the document was supplied by the caller; a reader fetches it over HTTPS and requires application/sustainability-data+json" };
+
+/** What the checker says when no read is given: the shallow check keeps S2 to S7 and leaves those two to the deep check. */
+const NO_READ_CAUSE = "no ledger read given";
+const isNoReadRow = (r: Row2): boolean => (r.id === "D1" || r.id === "C-SFC-7") && r.detail === NO_READ_CAUSE;
+
+/** The rows of the shallow stage (9.3) in one run of the checker: the deep check reports the rest. The checker runs both stages in one pass; the gateway keeps the two reports apart. */
+const isShallowRow = (r: Row2): boolean => /^(S\d(\..*)?|PAIR|VERDICT|C-SFC-5)$/.test(r.id) || (r.id === "C-SFC-2" && r.scope === "disclosure");
+
+/** S7 (9.3 step 7): what the shallow check did and did not establish, from the checker's record of the run. */
+function recordRow(rows: Row2[], record: Record<string, any>, first: Record<string, any> | undefined): Row2 { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const verified = rows.some((r) => r.id === "S3" && r.result === "PASS");
+  const age = record.updatedAge[0] === undefined ? "unknown" : `${record.updatedAge[0].ageSeconds} s`;
+  const detail = [
+    `attributed to the origin; target evaluated: ${first?.target ?? "none"}`,
+    `integrity ${verified ? "verified with a pinned key" : "not verified"}`,
+    "figures self-asserted",
+    "accuracy unknown",
+    `T ${record.T ?? "none"}`,
+    `period selected ${record.selectedPeriod ?? "none"}`,
+    `age of updated at T ${age}`,
+    `profile ${SFC_LEDGER_PROFILE_2_0.version}`,
+    `checker ${record.checker.name} ${record.checker.version}`,
+    `consumer library ${record.consumerLibrary.name} ${record.consumerLibrary.version}`,
+  ].join("; ");
+  return { id: "S7", result: "INFO", detail };
+}
+
+/** The run of the checker that stopped on an unexpected failure: one NOT-EVALUABLE row, never the exception text. */
+function stoppedRun(stage: string): CheckReport2 {
+  const rows = [stoppedRow(stage)];
+  return { rows, summary: summaryOf(rows), verdict: "NOT-EVALUABLE", record: {} };
+}
+
+/** The shallow check of SFC profile 2.0 (spec 9.3): S1 to S7 with C-SFC-2 (disclosure form) and C-SFC-5, over the served objects; no read is consulted. Never throws. */
+async function shallowCheck2(doc: unknown, opts: ShallowOptions): Promise<CheckReport> {
   try {
-    if (opts.fetched) rows.push(fetchRow(opts.fetched));
-    else rows.push({ id: "S1", result: "NOT-EVALUABLE", detail: "the document was supplied by the caller; a reader fetches it over HTTPS and requires application/sustainability-data+json" });
-    const input: RunInput = {
+    const run = await runChecks({
       declarations: doc,
       ...(opts.declarationText !== undefined ? { declarationText: opts.declarationText } : {}),
       pins: pinsOf(opts.trustedKeys),
       ...(opts.T !== undefined ? { T: opts.T } : {}),
       ...(opts.network !== undefined ? { network: opts.network } : {}),
       ...(opts.retrievalUri !== undefined ? { retrievalUri: opts.retrievalUri } : opts.fetched ? { retrievalUri: opts.fetched.url } : {}),
-    };
-    const run = runShallowChecks(input);
-    rows.push(...run.rows);
-    rows.push(recordRow(objectsOf(doc as never), run.rows, opts.T ?? null, undefined));
+      preRows: [opts.fetched ? fetchRow(opts.fetched) : NOT_FETCHED],
+    });
+    const rows = run.rows.filter((r) => !isNoReadRow(r));
+    rows.push(recordRow(rows, run.record, objectsOf(doc)[0]));
+    return reportOf2("shallow", { rows, summary: summaryOf(rows), record: run.record });
   } catch {
-    rows.push(stoppedRow("shallow check"));
+    return reportOf2("shallow", stoppedRun("shallow check"));
   }
-  return reportOf2("shallow", rows, summaryOf(rows));
 }
 
 /** The `ledger-access-uri` a declaration names, under any extension name this gateway reads. */
@@ -1597,7 +1642,7 @@ export interface DeepOptions {
   /** 2.0 only: the methodology parameters (spec 7.6) the checker pinned or read. */
   parameters?: unknown;
   /** 2.0 only: keys and documents pinned out of band (spec D2), see `Pins`. */
-  pins?: RunInput["pins"];
+  pins?: CheckInput["pins"];
   /** 2.0 only: the served text of `doc`; with it duplicate members and lone surrogates are seen (spec 7.2 rule 2, section 10). */
   declarationText?: string;
   /** 2.0 only: the text of the read; with it the read is parsed as I-JSON, as section 10 requires (D1 reports a text that cannot be read). */
@@ -1605,9 +1650,9 @@ export interface DeepOptions {
 }
 
 /** The deep check of SFC profile 2.0 (spec 9.4), over a declaration and a read in excerpt format 2; without a read D1 and C-SFC-7 say so. Never throws. */
-function deepCheck2(doc: unknown, excerpt: unknown, opts: DeepOptions): CheckReport {
+async function deepCheck2(doc: unknown, excerpt: unknown, opts: DeepOptions): Promise<CheckReport> {
   try {
-    const run = runDeepChecks({
+    const input: CheckInput = {
       declarations: doc,
       ...(opts.declarationText !== undefined ? { declarationText: opts.declarationText } : {}),
       ...(excerpt !== undefined ? { excerpt } : {}),
@@ -1616,11 +1661,12 @@ function deepCheck2(doc: unknown, excerpt: unknown, opts: DeepOptions): CheckRep
       ...(opts.now !== undefined ? { now: opts.now } : {}),
       ...(opts.parameters !== undefined ? { parameters: opts.parameters } : {}),
       ...(opts.pins !== undefined ? { pins: opts.pins } : {}),
-    });
-    return reportOf2("deep", run.rows, run.summary);
+    };
+    const run = await runChecks(input);
+    const rows = run.rows.filter((r) => !isShallowRow(r));
+    return reportOf2("deep", { rows, summary: summaryOf(rows), record: run.record });
   } catch {
-    const rows: Row2[] = [stoppedRow("deep check")];
-    return reportOf2("deep", rows, summaryOf(rows));
+    return reportOf2("deep", stoppedRun("deep check"));
   }
 }
 
@@ -1629,7 +1675,7 @@ function deepCheck2(doc: unknown, excerpt: unknown, opts: DeepOptions): CheckRep
  * compare, row by row. The excerpt is the caller's (fetched from
  * `ledger-access-uri` or given); it is bounded and never trusted. Never throws.
  */
-export function deepCheck(doc: unknown, excerpt: unknown, opts: DeepOptions = {}): CheckReport {
+export async function deepCheck(doc: unknown, excerpt: unknown, opts: DeepOptions = {}): Promise<CheckReport> {
   if (isReadUnderSfc2(doc)) return deepCheck2(doc, excerpt, opts);
   const rows: CheckRow[] = [];
   // One row per id: a later verdict on the same row replaces the earlier one.

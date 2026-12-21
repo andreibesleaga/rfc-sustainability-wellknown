@@ -62,6 +62,13 @@ export function v29() {
   }
   const unknownCrit = claimsObj("claims-crit-unknown.example");
   docs.push({ ...unknownCrit, signed: jwsWith(unknownCrit, { header: { ...HDR, crit: ["x-example"], "x-example": 1 } }) });
+  // another algorithm than Ed25519 under a pinned key that cannot serve it: rejected (9.3 S3); with no key pinned it stays "not verified"
+  for (const [kind, make] of [["claims", claimsObj], ["plain", plainObj]]) {
+    const o = make(`${kind}-es256.example`);
+    docs.push({ ...o, signed: jwsWith(o, { header: { alg: "ES256", cty: HDR.cty }, sigBytes: Buffer.alloc(64, 7) }) });
+    const p = make(`${kind}-ps256.example`);
+    docs.push({ ...p, signed: jwsWith(p, { header: { alg: "PS256", cty: HDR.cty }, sigBytes: Buffer.alloc(64, 7) }) });
+  }
   const good = claimsObj("claims-verified.example");
   docs.push({ ...good, signed: jwsWith(good) });
   // an operator declaration that claims SFC and is signed with ES256

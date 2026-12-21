@@ -25,7 +25,7 @@ import { eventUriRows } from "./uris.mjs";
 import { withLimits } from "./limits.mjs";
 import { hasEvidence, labelOf, readAsAbsent } from "./declaration.mjs";
 import { row, NE, FAIL } from "./rows.mjs";
-import { CheckLimit } from "./deadline.mjs";
+import { CheckLimit, limitRow, isLimitRow } from "./deadline.mjs";
 import { buildReport } from "./report.mjs";
 import { debugNote } from "./debug.mjs";
 
@@ -49,16 +49,17 @@ function noReadRows(objs, cause) {
 function deepRows(ctx, ti, objs) {
   const withEvidence = objs.filter(hasEvidence);
   const rows = stageRows("event URI check", () => eventUriRows(ctx));
-  const deep = (o) => stageRows("deep check", () => deepCheck(ctx, ti, o, objs));
-  if (withEvidence.length) for (const o of withEvidence) rows.push(...deep(o));
-  else rows.push(...deep(null));
+  for (const o of withEvidence.length ? withEvidence : [null]) {
+    if (rows.some(isLimitRow)) break;   // a limit stops the later stages (9.5)
+    rows.push(...stageRows("deep check", () => deepCheck(ctx, ti, o, objs)));
+  }
   return rows;
 }
 
-/** Run one stage; an unexpected failure becomes an ERROR row, never a crash and never a pass. */
-function safely(stage, fn, limitRowId) {
+/** Run one stage; the time limit becomes a LIMIT row and an unexpected failure an ERROR row, never a crash and never a pass. */
+function safely(stage, fn) {
   try { return fn(); } catch (e) {
-    if (e instanceof CheckLimit) return [row(limitRowId, NE, e.message)];
+    if (e instanceof CheckLimit) return [limitRow(e)];
     debugNote(stage, e);
     return [row("ERROR", NE, `${stage} stopped`)];
   }
@@ -86,8 +87,9 @@ export async function runChecks(rawInput) {
   const rows = [...(input.preRows ?? []), ...inputErrorRows(input)];
   const { ctx, ti } = contextOf(input, rows);
   const T = input.T ?? input.now ?? input.excerpt?.["read-at"] ?? null;
-  rows.push(...safely("shallow check", () => shallowCheck({ served, objs, input, objectIssues: input.objectIssues, rawClaims: input.rawClaims, T, skew: limits.skewSeconds, limits, ctx }).rows, "VERDICT"));
-  if (ctx) rows.push(...safely("deep check", () => deepRows(ctx, ti, objs), "D1"));
+  rows.push(...safely("shallow check", () => shallowCheck({ served, objs, input, objectIssues: input.objectIssues, rawClaims: input.rawClaims, T, skew: limits.skewSeconds, limits, ctx }).rows));
+  if (rows.some(isLimitRow)) return buildReport({ rows, input, ctx, ti, T, objs });
+  if (ctx) rows.push(...safely("deep check", () => deepRows(ctx, ti, objs)));
   else if (input.excerptError) rows.push(...noReadRows(objs, excerptErrorText(input.excerptError)));
   else if (input.excerptFetchError) rows.push(...noReadRows(objs, input.excerptFetchError));
   else rows.push(...noReadRows(objs, "no ledger read given"));

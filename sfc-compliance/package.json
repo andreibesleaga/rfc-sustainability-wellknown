@@ -1,6 +1,6 @@
 {
   "name": "sfc-compliance",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "description": "Checker for the SFC profile, version 2.0: shallow and deep checks of a sustainability declaration against the draft -10 wire and a ledger read, with the schemas, test vectors and examples of the profile.",
   "license": "BSD-3-Clause",

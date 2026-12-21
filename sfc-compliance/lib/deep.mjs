@@ -1,9 +1,8 @@
 /** The deep check (9.4): D1 to D9 with the window checks of D5 and C-SFC-7. */
-import { add, cmp, ZERO, isZero } from "./decimal.mjs";
+import { cmp, isZero } from "./decimal.mjs";
 import { replay } from "./replay.mjs";
-import { eKey, decOf } from "./rules.mjs";
 import { deriveFor } from "./derive.mjs";
-import { windowRows, csfc4, windowFacts, c6FollowsLedger, CAP_KWH } from "./window.mjs";
+import { windowRows, csfc4, windowFacts, c6FollowsLedger, energySum, CAP_KWH } from "./window.mjs";
 import { scanLimits, stopsDeepCheck } from "./limits.mjs";
 import { monthOfEvent } from "./ledger.mjs";
 import { voidInfos } from "./replay.mjs";
@@ -13,24 +12,23 @@ import { csfc7 } from "./bridge.mjs";
 import { registrySignedRows } from "./registry-signed.mjs";
 import { addMonths, atOrBefore, before, isInstant, monthsBetween } from "./time.mjs";
 import { row, PASS, FAIL, NE, INFO, list } from "./rows.mjs";
-import { CheckLimit } from "./deadline.mjs";
+import { CheckLimit, limitRow, isLimitRow } from "./deadline.mjs";
 import { debugNote } from "./debug.mjs";
 import { extOf, levelOf, labelOf, usablePeriod } from "./declaration.mjs";
+import { isProfile2 } from "./forms.mjs";
 
 /**
  * Run one stage of the deep check. A stage that throws becomes one ERROR row and the rows of the other stages
- * stay, so a hostile read cannot turn a FAIL found by another stage into a bare error. The time limit is not
- * swallowed here: `safely` in check.mjs turns it into a NOT-EVALUABLE row naming the limit.
+ * stay, so a hostile read cannot turn a FAIL found by another stage into a bare error. The time limit becomes one
+ * LIMIT row (NOT-EVALUABLE, the limit named); the caller stops the stages after it.
  */
 export function stageRows(stage, fn) {
   try { return fn(); } catch (e) {
-    if (e instanceof CheckLimit) throw e;
+    if (e instanceof CheckLimit) return [limitRow(e)];
     debugNote(stage, e);
     return [row("ERROR", NE, `${stage} stopped`)];
   }
 }
-
-const PROFILE_VERSION = /^2\.[0-9]+$/;
 
 /** The excerpt version as D1 names it: a number as it is, a short string quoted, anything else by kind. */
 function versionText(v) {
@@ -50,7 +48,7 @@ function declarationCause(ctx, ti, decl) {
 /** D1 access: can the read be used at all? Returns { result, detail, stop }; `stop` ends the deep check. */
 function d1(ctx, ti, decl, hits) {
   const version = ctx.ex["excerpt-version"];
-  const cause = declarationCause(ctx, ti, decl);
+  const cause = version === 2 ? declarationCause(ctx, ti, decl) : undefined; // only a version-2 read has a usable read-at
   const detail = version !== 2 ? `excerpt version ${versionText(version)}` : hits.length ? `limit: ${list(hits.map((h) => h.limit))}` : cause;
   const stop = version !== 2 || stopsDeepCheck(hits) || cause !== undefined;
   return { result: detail ? NE : PASS, detail, stop };
@@ -80,19 +78,20 @@ function checkRows(ctx, ti, decl, siblings, hits, label, first) {
   const cutoff = decl?.updated ?? ti.anchor;
   const st = replay(ctx, cutoff);
   const period = usablePeriod(decl);
-  const profileNotRead = ev2 && !(PROFILE_VERSION.test(String(ev2["profile-version"])) && PROFILE_VERSION.test(String(ctx.ex["profile-version"])));
+  const profileNotRead = ev2 && !(isProfile2(ev2["profile-version"]) && isProfile2(ctx.ex["profile-version"]));
   const rows = [...first];
-  const run = (stage, fn) => rows.push(...stageRows(stage, fn));
+  const run = (stage, fn) => { if (!rows.some(isLimitRow)) rows.push(...stageRows(stage, fn)); };
   run("D2", () => [ledgerOrderRow(ctx), ...d2(ctx, period ? decl : null, level, ev2, label)]);
   if (decl) run("D2 signed", () => registrySignedRows(ctx, decl, level, siblings, rows, label));
   run("D3", () => d3(ctx, st, cutoff, hits));
-  run("D4", () => d4(ctx, cutoff, decl, level, label));
-  run("D5", () => d5(ctx, st, cutoff, hits));
+  let gaps = { missing: [], unverified: [] };   // what D4 found that leaves L9 unchecked; D5 and C-SFC-7 read it
+  run("D4", () => { const found = d4(ctx, cutoff, decl, level, label); gaps = found.gaps; return found.rows; });
+  run("D5", () => d5(ctx, st, cutoff, hits, gaps));
   run("window checks", () => windowAndPeriodRows(ctx, ti, decl, siblings, period, hits));
   if (decl) run("D7", () => d7(ctx, ti, decl, period, label));
-  rows.push(row("D8", NE, "not performed", label));
+  run("D8", () => [row("D8", NE, "not performed", label)]);
   if (decl && period && ev2 && !profileNotRead) run("D6", () => noEmissionsInfo(ctx, decl, period, level, label));
-  if (decl) run("C-SFC-7", () => [csfc7(ctx, decl, level, ev2, period, siblings, rows, hits, profileNotRead, label)]);
+  if (decl) run("C-SFC-7", () => [csfc7(ctx, decl, level, ev2, period, siblings, rows, { hits, profileNotRead, gaps }, label)]);
   return markUnauthenticated(rows.slice(first.length), ctx, ti);
 }
 
@@ -135,15 +134,10 @@ function noEmissionsInfo(ctx, decl, period, level, label) {
 
 /** C-SFC-2 ledger form over the window at another cut-off. */
 function c2At(ctx, facts, cutoff) {
-  const st = replay(ctx, cutoff);
-  let sum = ZERO, silent = false;
-  for (const { en, m } of facts.opMonths) {
-    const e = st.E.get(eKey(en.operator, "EnergyAttested", m));
-    if (e) sum = add(sum, decOf(e.ev.event.payload.kWhConsumed)); else silent = true;
-  }
+  const { sum, silentMonths } = energySum(replay(ctx, cutoff), facts.opMonths);
   if (!facts.opMonths.length) return NE;
   if (cmp(sum, CAP_KWH) >= 0) return FAIL;
-  return silent || facts.uncovered.length ? NE : PASS;
+  return silentMonths.length || facts.uncovered.length ? NE : PASS;
 }
 
 /** Events and void acts committed after `updated` and at or before `read-at` that touch the declared period. */

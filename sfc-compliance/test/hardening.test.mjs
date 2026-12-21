@@ -11,7 +11,7 @@ import { serialRange, registrarKeys } from "../lib/parameters.mjs";
 import { readIJson } from "../lib/ijson.mjs";
 import { parseText } from "../lib/input.mjs";
 import { withLimits } from "../lib/limits.mjs";
-import { shiftOf, ENERGY_SHIFT, CARBON_SHIFT } from "../lib/derive.mjs";
+import { shiftOf, ENERGY_SHIFT, CARBON_SHIFT } from "../lib/units.mjs";
 import { escapeText } from "../lib/report.mjs";
 import { parseInstant, fmt, epoch, monthBound, addMonths, monthsBetween, cmpInstant } from "../lib/time.mjs";
 import { runChecks } from "../lib/check.mjs";
@@ -114,13 +114,14 @@ describe("the per-check deadline (section 10: 600 s)", () => {
   const file = vectorFiles().find((f) => f.name === "v28-citation-void");
   const scenario = file.inputs.scenarios.find((s) => s.name === "void-acts");
 
-  it("a clock that jumps past 600 s makes the stage NOT-EVALUABLE with the limit named, not an error", async () => {
+  it("a clock that jumps past 600 s ends the stage with a LIMIT row naming the limit, not an error; the overall result is NOT-EVALUABLE", async () => {
     let t = 0;
     const clock = () => (t += 400000);                  // milliseconds: the second reading is 800 s after the first
     const report = await runChecks({ ...inputOf(scenario, file), clock });
-    expect(report.rows).toContainEqual({ id: "D1", result: "NOT-EVALUABLE", detail: "limit: seconds per check" });
+    expect(report.rows).toContainEqual({ id: "LIMIT", result: "NOT-EVALUABLE", detail: "limit: seconds per check" });
     expect(report.rows.some((r) => r.id === "ERROR")).toBe(false);
     expect(report.summary["NOT-EVALUABLE"]).toBeGreaterThan(0);
+    expect(report.verdict).toBe("NOT-EVALUABLE");
   });
 
   it("a clock that stands still never trips it", async () => {

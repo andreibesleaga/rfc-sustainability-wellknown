@@ -1,25 +1,23 @@
 /** S4 selection, C-SFC-2 disclosure form and C-SFC-5 (9.2, 9.3). */
-import { fromNumber, mulInt, cmp, shift, sub, abs } from "./decimal.mjs";
-import { isObject, isMonthBound, sameTarget, figureOk } from "./forms.mjs";
+import { cmp, shift, sub, abs } from "./decimal.mjs";
+import { isObject, isMonthBound, sameTarget, figureOk, isProfile2 } from "./forms.mjs";
 import { row, PASS, FAIL, NE, INFO, list } from "./rows.mjs";
-import { extOf, labelOf, samePeriodTarget } from "./declaration.mjs";
-import { shiftOf, ENERGY_SHIFT } from "./derive.mjs";
+import { extOf, labelOf, samePeriodTarget, isNetworkObject } from "./declaration.mjs";
+import { energyKwh } from "./units.mjs";
 import { CAP_KWH } from "./window.mjs";
 import { METRICS, missing74 } from "./coherence.mjs";
-import { before, atOrBefore, addCalendarMonths, epoch, isInstant } from "./time.mjs";
+import { before, atOrBefore, addCalendarMonths, addMonths, epoch, isInstant } from "./time.mjs";
 
 const YEAR_START = /^(\d{4})-01-01T00:00:00(Z|[+-]\d{2}:\d{2})$/;
 
 /** A whole calendar year: both bounds on 1 January 00:00 in one offset, the end a year after the start. */
-export function calendarYear(period, ledgerBacked = false) {
+function calendarYear(period, ledgerBacked = false) {
   if (!isObject(period)) return null;
   const a = YEAR_START.exec(String(period.start)), b = YEAR_START.exec(String(period.end));
   if (!a || !b || (ledgerBacked && a[2] !== "Z") || a[2] !== b[2] || Number(b[1]) !== Number(a[1]) + 1) return null;
   if (!isInstant(period.start) || !isInstant(period.end)) return null;
   return { year: Number(a[1]), offset: a[2] };
 }
-
-const isNetworkObject = (o) => o["target-type"] === "service" && typeof extOf(o, "network-topology")?.["member-of-network"] !== "string";
 
 /** Group the candidate objects by period, split into whole calendar years and the rest. */
 function groupYears(candidates) {
@@ -55,20 +53,19 @@ export function selectAnnual(objs, target, T) {
   return { rows, primary, selected };
 }
 
-const unitShift = (o) => shiftOf(ENERGY_SHIFT, o["energy-unit"]);
-const toKwh = (o) => { const x = fromNumber(o["energy-consumption"]); const k = unitShift(o); return k >= 0 ? mulInt(x, 10 ** k) : shift(x, -k); };
+/** The annual energy figure of an object in kWh, or undefined when the figure or its unit is missing or unknown. */
+const kwhOf = (o) => (o["energy-consumption"] === undefined ? undefined : energyKwh(o["energy-consumption"], o["energy-unit"]));
 
 /** C-SFC-2 disclosure form on the selected annual object. */
 export function csfc2Disclosure(selected, primary, incomplete) {
   const scope = "disclosure";
   if (!primary) return row("C-SFC-2", NE, "no primary object", scope);
   if (incomplete) return row("C-SFC-2", NE, "incomplete object", scope);
-  if (primary["energy-consumption"] === undefined || unitShift(primary) === undefined) return row("C-SFC-2", NE, "figure or unit missing", scope);
-  const readable = (o) => o["energy-consumption"] !== undefined && unitShift(o) !== undefined;
-  if (selected.os.some((o) => readable(o) && cmp(toKwh(o), toKwh(primary)) !== 0)) {
+  const kwh = kwhOf(primary);
+  if (kwh === undefined) return row("C-SFC-2", NE, "figure or unit missing", scope);
+  if (selected.os.some((o) => kwhOf(o) !== undefined && cmp(kwhOf(o), kwh) !== 0)) {
     return row("C-SFC-2", NE, "annual objects of one target and period disagree", scope);
   }
-  const kwh = toKwh(primary);
   const nearCap = cmp(abs(sub(kwh, CAP_KWH)), shift(CAP_KWH, 2)) <= 0; // |figure - CAP| <= 0.01 x CAP
   const detail = nearCap ? "INFO within 1% of CAP: the methodology document must say no perturbation was applied" : undefined;
   return row("C-SFC-2", cmp(kwh, CAP_KWH) < 0 ? PASS : FAIL, detail, scope);
@@ -76,6 +73,7 @@ export function csfc2Disclosure(selected, primary, incomplete) {
 
 const CARBON_FIGURES = ["carbon-footprint", "scope-1", "scope-2", "scope-3"];
 const ROUNDED = ["energy-consumption", "scope-1", "scope-2", "scope-3", "carbon-footprint", "carbon-intensity-gCO2e-per-kWh"];
+const ENTRY_FIGURES = ["kwh", "scope1-kgco2e", "scope2-kgco2e", "scope3-kgco2e", "offsets-kgco2e"];
 
 /** 3.3 rule 2 on a published value: at most 15 digits in all, at most 6 after the point; a sign is allowed (a 1.x Scope figure may be negative, 12.1). */
 const figurePublishable = (x) => figureOk(Math.abs(x));
@@ -94,22 +92,46 @@ function levelTokens(obj, level, ev) {
   return t;
 }
 
-function evidenceTokens(obj, ev, s3rows) {
+/** 7.1, 8.5: month-bound bounds; the period is one calendar year, or at operator level also one month. */
+function periodTokens(obj, level) {
+  const p = obj.period;
+  if (!(isMonthBound(p?.start) && isMonthBound(p?.end))) return ["period not month-bound"];
+  const oneMonth = level === "operator" && p.end === addMonths(p.start, 1);
+  return oneMonth || calendarYear(p, true) !== null ? [] : ["period length"];
+}
+
+/** 3.3 rule 3: the published figures of `obj` (its members, its offsets figure) within the digit limit; `prefix` marks a paired object. */
+function figureTokens(obj, prefix = "") {
   const t = [];
-  if (typeof obj.signed !== "string") t.push("signed absent");
-  else if (s3rows.some((r) => r.id === "S3" && r.result === FAIL)) t.push("signed");
-  if (!(isMonthBound(obj.period?.start) && isMonthBound(obj.period?.end))) t.push("period not month-bound");
-  if (!/^2\.[0-9]+$/.test(String(ev["profile-version"]))) t.push("profile-version");
-  for (const k of ROUNDED) if (typeof obj[k] === "number" && !figurePublishable(obj[k])) t.push(`figure:${k}`);
+  const offsets = extOf(obj, "carbon-neutrality")?.["offsets-retired-tCO2e"];
+  for (const [name, x] of [...ROUNDED.map((k) => [k, obj[k]]), ["offsets-retired-tCO2e", offsets]]) if (typeof x === "number" && !figurePublishable(x)) t.push(`${prefix}figure:${name}`);
   return t;
 }
 
+/** 3.3 rule 3: the members of each `operators` entry within the digit limit. */
+function entryFigureTokens(ev) {
+  const t = [];
+  (Array.isArray(ev.operators) ? ev.operators : []).forEach((o, i) => {
+    for (const k of ENTRY_FIGURES) if (typeof o?.[k] === "number" && !figurePublishable(o[k])) t.push(`figure:operators[${i}].${k}`);
+  });
+  return t;
+}
+
+function evidenceTokens(obj, ev, level, s3rows) {
+  const t = [];
+  if (typeof obj.signed !== "string") t.push("signed absent");
+  else if (s3rows.some((r) => r.id === "S3" && r.result === FAIL)) t.push("signed");
+  if (!isProfile2(ev["profile-version"])) t.push("profile-version");
+  return [...t, ...periodTokens(obj, level), ...figureTokens(obj), ...entryFigureTokens(ev)];
+}
+
 /** What the paired location object must carry; the energy members only when the primary has them (7.5 rule 4). */
-function pairedTokens(obj, paired) {
+function pairedTokens(obj, paired, ledgerBacked) {
   const need = ["target-type", "carbon-unit", "scope-2", "carbon-footprint", "signed", "updated", "capabilities", "provider", "measurement-method", "methodology-uri", "period", "target"];
   if (obj["energy-consumption"] !== undefined) need.push("energy-consumption", "energy-unit");
   if (obj["disclosure-uri"] !== undefined) need.push("disclosure-uri");
-  return need.filter((k) => paired[k] === undefined).map((k) => `paired:${k}`);
+  const tokens = need.filter((k) => paired[k] === undefined).map((k) => `paired:${k}`);
+  return ledgerBacked ? [...tokens, ...figureTokens(paired, "paired:")] : tokens;
 }
 
 /** C-SFC-5 on one object that claims SFC. `s2valid` is the consumer library's verdict; `s3rows` are searched for a rejection. */
@@ -120,10 +142,10 @@ export function csfc5(obj, level, siblings, T, skew, s2valid, s3rows) {
   t.push(...levelTokens(obj, level, ev));
   if (obj["energy-consumption"] !== undefined && obj["energy-unit"] === undefined) t.push("energy-unit");
   if (CARBON_FIGURES.some((k) => obj[k] !== undefined) && obj["carbon-unit"] === undefined) t.push("carbon-unit");
-  if (ev) t.push(...evidenceTokens(obj, ev, s3rows));
+  if (ev) t.push(...evidenceTokens(obj, ev, level, s3rows));
   if (isInstant(obj.updated) && epoch(obj.updated) > epoch(T) + skew) t.push("updated after T");
   const paired = obj["carbon-accounting"] === "market-based"
     ? (siblings ?? []).find((o) => o !== obj && samePeriodTarget(o, obj) && o["carbon-accounting"] === "location-based") : undefined;
-  if (paired) t.push(...pairedTokens(obj, paired));
+  if (paired) t.push(...pairedTokens(obj, paired, ev !== undefined));
   return row("C-SFC-5", t.length ? FAIL : PASS, list(t), labelOf(obj));
 }

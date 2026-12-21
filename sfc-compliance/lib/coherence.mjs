@@ -1,16 +1,20 @@
 /** S6 coherence (9.3) and the tolerance rule (3.3 rule 4): do the published figures hang together? */
 import { fromNumber, add, ZERO, isZero } from "./decimal.mjs";
 import { fromDec, qAdd, qSub, qMul, qDiv, qCmp, qAbs, q, qText } from "./decimal.mjs";
-import { isObject, isHost, isHttpsUri, isHex64, isInt, isNum } from "./forms.mjs";
+import { isObject, isHost, isHttpsUri, isHex64, isInt, isNum, isProfile2 } from "./forms.mjs";
 import { row, PASS, FAIL, NE, DECLARED, INFO, list } from "./rows.mjs";
-import { extOf, samePeriodTarget } from "./declaration.mjs";
-import { shiftOf, ENERGY_SHIFT, CARBON_SHIFT } from "./derive.mjs";
+import { extOf, samePeriodTarget, CARBON_GROUP } from "./declaration.mjs";
+import { shiftOf, ENERGY_SHIFT, CARBON_SHIFT } from "./units.mjs";
 
 export const METRICS = ["energy-consumption", "carbon-footprint", "scope-1", "scope-2", "scope-3", "carbon-intensity-gCO2e-per-kWh", "renewable-energy", "sci-score", "estimated-annual-emissions-kgCO2e"];
-const PROFILE_VERSION = /^2\.[0-9]+$/;
 const NET_ZERO = ["achieved", "partial", "not-achieved"];
 const isStr = (v) => typeof v === "string";
-const digitsAfterPoint = (x) => { const t = JSON.stringify(x); const i = t.indexOf("."); return i < 0 ? 0 : t.length - i - 1; };
+/** k of a figure (3.3 rule 4): the digits after the point of its exact decimal; the RFC 8785 text may carry an exponent (1.5e-7 has 8). */
+function digitsAfterPoint(x) {
+  const [mantissa, exponent = "0"] = JSON.stringify(x).split("e");
+  const [, fraction = ""] = mantissa.split(".");
+  return Math.max(0, fraction.length - Number(exponent));
+}
 
 // ---- tolerance rule -----------------------------------------------------------------------
 
@@ -76,21 +80,19 @@ function operatorEntryOk(o) {
   return isObject(o) && typeof o.operator === "string" && isHost(o.origin)
     && (o["energy-head"] === null || isHex64(o["energy-head"])) && (o["carbon-head"] === null || isHex64(o["carbon-head"]))
     && isInt(o["energy-events"]) && isInt(o["carbon-events"])
-    && ["kwh", "scope1-kgco2e", "scope3-kgco2e", "offsets-kgco2e"].every((k) => isNum(o[k], 0))
-    && typeof o["scope2-kgco2e"] === "number" && typeof o["offset-coverage-every-period"] === "boolean";
+    && ["kwh", "scope1-kgco2e", "offsets-kgco2e"].every((k) => isNum(o[k], 0))
+    && ["scope2-kgco2e", "scope3-kgco2e"].every((k) => typeof o[k] === "number" && Number.isFinite(o[k])) && typeof o["offset-coverage-every-period"] === "boolean";
 }
 
 function evidenceTokens(ev, level) {
   const t = [];
-  if (!PROFILE_VERSION.test(String(ev["profile-version"]))) t.push("ledger-evidence-2.profile-version");
+  if (!isProfile2(ev["profile-version"])) t.push("ledger-evidence-2.profile-version");
   if (!isHttpsUri(ev["ledger-access-uri"])) t.push("ledger-evidence-2.ledger-access-uri");
   if (!Array.isArray(ev.operators) || ev.operators.length < 1) t.push("ledger-evidence-2.operators");
   else ev.operators.forEach((o, i) => { if (!operatorEntryOk(o)) t.push(`ledger-evidence-2.operators[${i}]`); });
   if (level === "network" && typeof ev["network-offset-coverage"] !== "boolean") t.push("ledger-evidence-2.network-offset-coverage");
   return t;
 }
-
-const CARBON_GROUP = ["scope-2", "scope-3", "carbon-footprint"];
 
 /** Members 7.4 requires of a network declaration (not counting what 7.5 omits), and which groups are omitted. */
 export function missing74(obj, ev) {
@@ -168,7 +170,8 @@ function rowB(v) {
 function rowC(v) {
   const { obj } = v;
   if (obj["carbon-footprint"] === undefined) return null;
-  if (obj["scope-2"] === undefined || obj["scope-3"] === undefined) return row("S6.c", NE, `${obj["scope-2"] === undefined ? "scope-2" : "scope-3"} absent`, v.label);
+  const absent = ["scope-2", "scope-3"].filter((k) => obj[k] === undefined).map((k) => `${k} absent`);
+  if (absent.length) return row("S6.c", NE, list(absent), v.label);
   if (v.cs === undefined) return row("S6.c", NE, "carbon-unit absent", v.label);
   const terms = ["scope-1", "scope-2", "scope-3"].filter((k) => obj[k] !== undefined).map((k) => term(obj[k], v.kOf(obj[k]), v.cs));
   const r = tolerancePass(obj["carbon-footprint"], v.kOf(obj["carbon-footprint"]), v.cs, terms);
@@ -277,15 +280,15 @@ function rowI(v, paired) {
   const pairedView = { ...v, obj: paired, es: pes, cs: pcs };
   if (pairedEnergyDiffers(v, paired, pes)) bad.push("energy-consumption");
   if (pairedFootprintDiffers(v, paired, pcs)) bad.push("carbon-footprint");
-  // the paired object has no `operators` entries of its own: zero published energy is judged without them
-  if (intensityApplies(pairedView) && intensityRow(pairedView, []).result === FAIL) bad.push("carbon-intensity-gCO2e-per-kWh");
+  // the paired object has no `operators` entries of its own: zero published energy is judged against the primary's (S6 d)
+  if (intensityApplies(pairedView) && intensityRow(pairedView, v.entries).result === FAIL) bad.push("carbon-intensity-gCO2e-per-kWh");
   return row("S6.i", bad.length ? FAIL : PASS, list(bad), v.label);
 }
 
 /** S6 on one object that has `ledger-evidence-2` or another SFC extension; `mistyped` names its wrong-typed optional extension members. */
 export function s6(obj, level, siblings, label, mistyped = []) {
   const v = viewOf(obj, level, label);
-  if (v.hasEv && !PROFILE_VERSION.test(String(v.ev["profile-version"]))) return [row("S6", INFO, `profile ${v.ev["profile-version"]} not read`, label)];
+  if (v.hasEv && !isProfile2(v.ev["profile-version"])) return [row("S6", INFO, `profile ${v.ev["profile-version"]} not read`, label)];
   const rows = [...rowsA(v, mistyped), rowB(v), rowC(v), rowD(v), rowE(v), rowF(v), ...rowsG(v)].filter(Boolean);
   if (extOf(obj, "ledger-evidence") !== undefined) rows.push(row("S6.h", INFO, "superseded name present", label));
   const paired = (siblings ?? []).find((o) => o !== obj && samePeriodTarget(o, obj) && o["carbon-accounting"] === "location-based");

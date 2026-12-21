@@ -68,7 +68,7 @@ export function monthOf(t) {
   const d = new Date(epoch(t) * 1000);
   return monthBound(d.getUTCFullYear(), d.getUTCMonth() + 1);
 }
-export const GRACE_DAYS = 5;
+const GRACE_DAYS = 5;
 /** Due instant of the month that starts at `start`: next month's bound plus G. */
 export const dueOf = (start) => addDays(addMonths(start, 1), GRACE_DAYS);
 /** Month starts from `start` (inclusive) to `end` (exclusive). */

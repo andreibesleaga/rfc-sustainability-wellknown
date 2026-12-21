@@ -4,7 +4,7 @@ import { addMonths } from "./time.mjs";
 import { row, FAIL } from "./rows.mjs";
 
 export const EXT = "https://andreibesleaga.com/sfc/extensions/";
-export const OLD_EVIDENCE = `${EXT}ledger-evidence`;
+const OLD_EVIDENCE = `${EXT}ledger-evidence`;
 const SFC_EXTENSIONS = ["hardware-lifecycle", "carbon-neutrality", "network-topology", "ledger-evidence-2"];
 
 /** The value of one extension, if it is an object. */
@@ -15,6 +15,10 @@ export function levelOf(obj) {
   if (typeof extOf(obj, "network-topology")?.["member-of-network"] === "string") return "operator";
   return obj?.["target-type"] === "origin" ? "operator" : "network";
 }
+/** A network-level object: a service that is not a member of another network (S4). */
+export const isNetworkObject = (o) => o["target-type"] === "service" && typeof extOf(o, "network-topology")?.["member-of-network"] !== "string";
+/** The carbon group of 7.5: members that are omitted together. */
+export const CARBON_GROUP = ["scope-2", "scope-3", "carbon-footprint"];
 /** An object claims SFC when its `extensions` carries a name of 8.1 other than the superseded one. */
 export const claimsSfc = (obj) => isObject(obj?.extensions)
   && Object.keys(obj.extensions).some((k) => k.startsWith(EXT) && k !== OLD_EVIDENCE && SFC_EXTENSIONS.includes(k.slice(EXT.length)));

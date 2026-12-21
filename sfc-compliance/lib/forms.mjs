@@ -16,6 +16,8 @@ export const asciiLower = (s) => String(s).replace(/[A-Z]/g, (c) => c.toLowerCas
 export const sameHost = (a, b) => typeof a === "string" && typeof b === "string" && asciiLower(a) === asciiLower(b);
 /** The same `target` (7.3, S4): host names are compared after ASCII lower-casing (3.5 `host`, Appendix D); any other target as an exact string. */
 export const sameTarget = (a, b) => a === b || (isHost(a) && isHost(b) && sameHost(a, b));
+/** `profile-version` of this profile's major: `2.<digits>` (8.5). */
+export const isProfile2 = (v) => /^2\.[0-9]+$/.test(String(v));
 export const isInt = (v, min = 0) => Number.isInteger(v) && v >= min;
 export const isNum = (v, min = 0) => typeof v === "number" && Number.isFinite(v) && v >= min;
 export { isInstant, isMonthBound, isFullDate };

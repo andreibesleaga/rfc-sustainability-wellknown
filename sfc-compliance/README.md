@@ -1,8 +1,8 @@
 # `sfc-compliance/`
 
 The checker, schemas, test vectors and examples of the Sustainability-First Consensus (SFC) profile,
-version 2.0 (short name: SFC 2). The profile text is one file, in the greentech repository:
-[`SFC_COMPLIANCE.md`](https://github.com/andreibesleaga/awesome-blockchain-greentech/blob/main/Innovative%20Projects/SFC_COMPLIANCE.md).
+version 2.0 (short name: SFC 2). The profile is in the greentech repository:
+[`SFC_COMPLIANCE.md`](https://github.com/andreibesleaga/awesome-blockchain-greentech/blob/main/Innovative%20Projects/SFC_COMPLIANCE.md), a summary that links the full text.
 Nothing in this folder defines the profile; where this folder and that text differ, the text wins.
 
 The checker reads a sustainability declaration (draft-besleaga-sustainability-wellknown-10, served at

@@ -463,21 +463,13 @@ still applies unchanged to `-07`.)*
 
 ## 9. Readiness evidence (in this repository)
 
-- Draft at **draft-besleaga-sustainability-wellknown-08** — the latest **posted**
-  revision (posted 2026-10-09; the wire format is that of `-07`, posted 2026-09-17), under ISE review as an Independent Submission; `-06`
-  (2026-09-10), `-05` (2026-07-28), `-04` and `-03` are the prior posted revisions.
-  Earlier note: `-06` — posted to the Datatracker 2026-09-10, under ISE review as an Independent
-  Submission, responding to the ISE's second round and the first commissioned review;
-  the prior posted revisions are **-05** (2026-07-28) and **-04**
-  revision (`-03` before that was posted 2026-07-23). The series continues and replaces the
+- Draft at **draft-besleaga-sustainability-wellknown-12**, the latest **posted** revision (posted 2026-10-28, expires
+  2027-05-01), under ISE review as an Independent Submission. Earlier revisions, with their dates, are on the
+  [Datatracker](https://datatracker.ietf.org/doc/draft-besleaga-sustainability-wellknown/). The series continues and replaces the
   draft-besleaga-green-sustainability-wellknown -00–-05 series, with the Datatracker
   "Replaces" relationship recorded. Revisions build strict-clean (`xml2rfc --strict`,
   0 warnings; idnits **0 errors**); all references verified against authoritative sources,
   none unused.
-- **[Superseded 2026-09-16]** A further revision, **-07**, was posted to the Datatracker on
-  2026-09-17, incorporating the changes recorded throughout this document under the 2026-09-16 date;
-  `-06` (2026-09-10) is the prior posted revision, and the bullet above is accurate about the posted record as of this
-  writing.
 - **Three full pre-submission audit rounds**: a five-stream web-verified ISE-readiness audit
   (registry landscape, reference integrity, extensibility, ecosystem positioning,
   mailing-list precedent); a three-reviewer adversarial pass (technical consistency,

@@ -1,6 +1,6 @@
 # create-sustainability-data
 
-A few questions, one conformant `/.well-known/sustainability-data` file (draft -10), plus the configuration
+A few questions, one conformant `/.well-known/sustainability-data` file (draft -12), plus the configuration
 for your host (Cloudflare Pages, Netlify, Vercel, nginx, Apache, Caddy, or just the file). Sign the file with an
 Ed25519 key if you have one.
 

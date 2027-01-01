@@ -24,6 +24,11 @@
       "watts": 0.0293,
       "source": "Railway usage for 2026-11: 0.5099991500000001 vCPU-minutes and 2920.289134775677 GB-minutes over 43200 minutes, i.e. average CPU 0.00001181 vCPU (taken as fully used), average memory 0.0676 GB, network egress 0.06474693100000001 GB; converted with the Cloud Carbon Footprint coefficients (GCP median 0.71-4.26 W per vCPU, 0.392 W per GB of memory, 0.001 kWh per GB of egress) and a PUE of 1.1. Read from the Railway usage API (GraphQL usage: CPU_USAGE, MEMORY_USAGE_GB, NETWORK_TX_GB) on 2026-12-01 for the calendar range in UTC, the whole month",
       "entered": "2026-12-01T07:59:27Z"
+    },
+    "2026-12": {
+      "watts": 0.0315,
+      "source": "Railway usage for 2026-12: 2.1072921333333334 vCPU-minutes and 3221.555209181584 GB-minutes over 44640 minutes, i.e. average CPU 0.00004721 vCPU (taken as fully used), average memory 0.07217 GB, network egress 0.12320899099999999 GB; converted with the Cloud Carbon Footprint coefficients (GCP median 0.71-4.26 W per vCPU, 0.392 W per GB of memory, 0.001 kWh per GB of egress) and a PUE of 1.1. Read from the Railway usage API (GraphQL usage: CPU_USAGE, MEMORY_USAGE_GB, NETWORK_TX_GB) on 2027-01-01 for the calendar range in UTC, the whole month",
+      "entered": "2027-01-01T19:59:29Z"
     }
   }
 }

@@ -54,6 +54,10 @@ railway domain                # prints something like
                               # sustainability-data-gateway-production.up.railway.app
 ```
 
+A new service does not read `railway.json`. After the first `railway up`, open
+the service's **Settings** in the dashboard, set the values in
+[Service settings](#service-settings), and deploy again.
+
 `railway up` uploads the working directory, so `.dockerignore` applies: no
 `node_modules`, no `dist`, no tests. The build runs `npm ci` twice (once for the
 build stage, once production-only for the runtime stage) and compiles
@@ -85,16 +89,36 @@ railway redeploy              # after changing data/ and pushing
 3. Open the created service → **Settings**:
    - **Root Directory**: `gateway`
      *(essential — the repository root is not the app)*
-   - **Builder**: `Dockerfile` (Railway detects `gateway/Dockerfile`; the
-     committed `railway.json` also pins this)
-   - **Healthcheck Path**: `/healthz` (also set in `railway.json`)
-   - **Start Command**: leave empty — the committed `railway.json` pins
-     `node dist/index.js`, which is the Dockerfile `CMD`
+   - the values in [Service settings](#service-settings) below
 4. **Settings → Networking → Generate Domain**. Railway assigns a
    `*.up.railway.app` hostname and injects `PORT`; the service binds
    `0.0.0.0:$PORT`.
 5. **Deployments** → watch the build. The first log line on success is a JSON
    `"event":"listening"` record listing every subject loaded.
+
+---
+
+## Service settings
+
+Railway stopped reading `railway.json` and `railway.toml` on 2027-01-01, and new
+services could not use them before that date either
+([Config as Code](https://docs.railway.com/config-as-code)). Set these on the
+service itself, in the dashboard:
+
+| Setting | Value |
+|---|---|
+| Builder | nothing to set: Railway builds the `Dockerfile` it finds in the root directory (`gateway/Dockerfile`) |
+| Healthcheck path | `/healthz` |
+| Healthcheck timeout | `30` seconds (or the variable `RAILWAY_HEALTHCHECK_TIMEOUT_SEC=30`) |
+| Start command | leave empty: the Dockerfile `CMD` is `node dist/index.js` |
+| Restart policy | On Failure, at most 5 restarts |
+| Replicas | 1 |
+| Serverless | off |
+| Watch paths | none |
+
+Railway's replacement for the file is
+[Infrastructure as Code](https://docs.railway.com/infrastructure-as-code)
+(`.railway/railway.ts`). This guide does not need it.
 
 ---
 
@@ -177,13 +201,9 @@ the window is at most an hour (the first, pre-signing deployment was cached for
 a day). A request with a query string (`?start=…`) or an unusual
 `Accept-Encoding` reaches the process and shows the current state.
 
-> **Railway CLI note (seen 2026-09-14 while setting these variables).** The CLI
-> now warns: *"Config as Code (railway.json / railway.toml) is deprecated. Prefer
-> Infrastructure as Code (.railway/railway.ts). Run `railway config migrate` …
-> Existing files keep working until 2026-12-01."* The committed `railway.json`
-> therefore keeps working until that date; before it, run `railway config
-> migrate` (it generates `.railway/railway.ts` from `railway.json`), commit the
-> result, and delete `railway.json`. Nothing in this guide changes otherwise.
+> **A service that still used `railway.json`.** Since 2027-01-01 Railway applies
+> only the settings saved on the service. Compare them with
+> [Service settings](#service-settings) and set any that are missing.
 
 > **Do this before citing the deployment.** `SELF_METHODOLOGY_URI` is a
 > mandatory member of a document you are publishing. Make sure it resolves
@@ -316,9 +336,9 @@ for i in $(seq 1 650); do curl -sS -o /dev/null -w '%{http_code}\n' -I "$BASE/he
   (`{"ts":…,"event":"request","method":…,"path":…,"status":…,"bytes":…,"ms":…}`).
 - **Shutdown**: Railway sends `SIGTERM` on redeploy; the process stops accepting
   connections, drains in-flight requests, and exits (10 s ceiling).
-- **Cost**: one always-on replica of a small Node process. `sleepApplication` is
-  set to `false` in `railway.json` so a cited URL is never cold — flip it to
-  `true` if you would rather trade first-byte latency for cost.
+- **Cost**: one always-on replica of a small Node process. Serverless is left off
+  in the service settings so a cited URL is never cold — turn it on if you would
+  rather trade first-byte latency for cost.
 
 ## Published image (ghcr.io)
 

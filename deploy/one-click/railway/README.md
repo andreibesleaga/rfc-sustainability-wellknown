@@ -30,6 +30,10 @@ periods and answer ranges, use the publisher library's Extended mode instead.
 Create a new project from this folder (Railway builds the Dockerfile), set the variables, deploy, then
 point a domain of yours at the service (Settings → Networking → custom domain; CNAME at your DNS). The
 declaration is then served from your own name, which is what makes it your origin's declaration.
+Railway no longer reads `railway.json` ([Config as Code](https://docs.railway.com/config-as-code)), so set these
+in the service's Settings: Root Directory `deploy/one-click/railway` (only when you deploy from the whole
+repository), Healthcheck Path `/.well-known/sustainability-data`, Healthcheck Timeout `60` seconds, Restart Policy
+On Failure with at most 5 restarts. Leave the start command empty; Railway finds the `Dockerfile` by itself.
 Without `SD_SIGNING_KEY_JWK` each start signs with a fresh key (the log shows only its public half). To keep one
 key: `npx -y -p sustainability-wellknown-publisher sustainability-publisher keygen --out key.jwk` on your machine,
 then set `SD_SIGNING_KEY_JWK` to the file's content as a secret; never commit the file.

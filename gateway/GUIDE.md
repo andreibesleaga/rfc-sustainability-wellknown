@@ -572,6 +572,9 @@ railway up            # builds the Dockerfile
 railway domain        # assigns a public URL
 ```
 
+Railway no longer reads `railway.json`: after the first deploy, set the
+[service settings](GUIDE-RAILWAY.md#service-settings) in the dashboard.
+
 If the service is instead GitHub-connected with **Root Directory `gateway`**
 (the dashboard path below), run `railway up` from the repository root, not from
 `gateway/` -- otherwise the build fails with `lstat .../gateway: no such file
@@ -581,8 +584,9 @@ or directory`. A push to the connected branch deploys on its own.
 
 1. Push the branch containing `gateway/`.
 2. railway.app → New Project → Deploy from GitHub repo.
-3. Service → Settings → **Root Directory `gateway`**, Builder **Dockerfile**,
-   Healthcheck Path `/healthz`, Start Command empty.
+3. Service → Settings → **Root Directory `gateway`**, Healthcheck Path
+   `/healthz`, Healthcheck Timeout `30`, Restart Policy On Failure (5), Start
+   Command empty. Railway finds the `Dockerfile` by itself.
 4. Settings → Networking → Generate Domain.
 
 **Custom domain**: Settings → Networking → Custom Domain, then a `CNAME` from

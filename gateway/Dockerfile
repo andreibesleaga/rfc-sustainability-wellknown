@@ -48,7 +48,7 @@ USER node
 ENV PORT=8080
 EXPOSE 8080
 
-# Liveness. Railway can use its own healthcheckPath (see railway.json) instead;
+# Liveness. Railway uses the service's own healthcheck path setting (/healthz) instead;
 # this makes `docker run` self-checking too.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

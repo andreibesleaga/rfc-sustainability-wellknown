@@ -120,6 +120,9 @@ function serve(b: Behaviour = {}): Promise<string> {
 const months = (): SustainabilityMetrics[] =>
   Array.from({ length: 12 }, (_, i) => object(monthPeriod(2026, i + 1), { capabilities: "extended" }));
 
+/** The range check asks for the current year; `months()` holds 2026, so the clock is fixed there. */
+const IN_2026 = { ...ALLOW_INSECURE, now: () => new Date("2026-12-15T00:00:00Z") };
+
 const byName = (report: Awaited<ReturnType<typeof runConformanceChecks>>) => new Map(report.checks.map((c) => [c.name, c]));
 const failures = (report: Awaited<ReturnType<typeof runConformanceChecks>>) => report.checks.filter((c) => c.outcome === "fail");
 
@@ -344,7 +347,7 @@ describe("runConformanceChecks(): the query parameters", () => {
     const report = await runConformanceChecks(
       await serve({ held: months(), honors: ["start", "end", "granularity"], descending: true }),
       undefined,
-      ALLOW_INSECURE,
+      IN_2026,
     );
     const check = byName(report).get(RANGE_CHECK);
     expect(check).toMatchObject({ outcome: "warn", level: "MUST" });
@@ -356,7 +359,7 @@ describe("runConformanceChecks(): the query parameters", () => {
     const report = await runConformanceChecks(
       await serve({ held: months(), honors: ["start", "end", "granularity"] }),
       undefined,
-      ALLOW_INSECURE,
+      IN_2026,
     );
     expect(byName(report).get(RANGE_CHECK)).toMatchObject({ outcome: "pass", detail: "12 objects" });
   });
